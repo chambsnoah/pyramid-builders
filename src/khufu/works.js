@@ -94,7 +94,7 @@ export class SpecialWorks {
       this.stairStones.setMatrixAt(i, M4);
     }
     this.stairStones.count = ns; this.stairStones.instanceMatrix.needsUpdate = true;
-    this.info = { stage: tn.stage, diggers: n, plugs: k, stairStones: ns };
+    this.info = { stage: tn.stage, diggers: n, plugs: k, stairStones: ns, t };
     return tn;
   }
 }

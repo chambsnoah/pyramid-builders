@@ -90,7 +90,8 @@ test('the access stair is built after the capstone, and is walked on as far as i
   // (the frame loop sets the stair from the timeline's time: wait for a frame at t to show y)
   // (and with it the crew building it: how many men the bubble places, and the blocks lying
   // still, the stockpile and those of the row being laid)
-  const look = (t, y) => page.waitForFunction(({ t, y }) => __khufu.timeline.t === t && !__khufu.client.busy && __khufu.monument.stairY === y && __khufu.works.info.stairStones !== undefined, { t, y }).then(() => page.evaluate(({ x, z }) => {
+  // (the bubble and the special works say which time they were last placed for: a frame at t)
+  const look = (t, y) => page.waitForFunction(({ t, y }) => __khufu.timeline.t === t && !__khufu.client.busy && __khufu.monument.stairY === y && __khufu.works.info.t === t && __khufu.bubble.info.t === t, { t, y }).then(() => page.evaluate(({ x, z }) => {
     const col = __khufu.collision.column(x, z), M = __khufu.monument;
     return { shown: M.stair.visible, y: M.stairY, top: col[col.length - 1].y1, crew: __khufu.bubble.info.stairCrew, lying: __khufu.works.info.stairStones };
   }, P));

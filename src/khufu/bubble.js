@@ -291,7 +291,7 @@ export class Bubble {
     const crewNear = this.crewNear && used + cr.men <= BUDGET;
     if ((inside.size || crewNear) && !this.crowd) this.makeCrowd();
     if (this.crowd) this.drawCrowd(inside, dt, crewNear ? cr.men : 0);
-    this.info = { gangs: this.trips.filter(Boolean).length, people, near: inside.size, workers: used, far: nfar, stairCrew: cr.men, stairNear: crewNear, ms: performance.now() - t0 };
+    this.info = { gangs: this.trips.filter(Boolean).length, people, near: inside.size, workers: used, far: nfar, stairCrew: cr.men, stairNear: crewNear, t, ms: performance.now() - t0 };
   }
 
   // the n people of one gang (figures() output o) as simple figures from instance `at` on;
