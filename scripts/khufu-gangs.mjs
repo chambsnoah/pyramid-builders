@@ -426,9 +426,18 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
     for (const trip of trips.values()) {
       if (trip.away || !trip.load) continue;
       const tok = figures(trip, t, buf, 0, surf);
-      if (buf[8]) out.moving.push([buf[5], buf[6], buf[7], 'sled', ACT_NAME[tok.act], trip.g]);
+      if (buf[8]) out.moving.push([buf[5], buf[6], buf[7], 'sled', ACT_NAME[tok.act], trip.g, -1, false]);
     }
-    if (stonesOf) Gangs.stonesAt(stonesOf(sim), t, (x, y, z, sx, sy, sz, st) => out.moving.push([x, y, z, st === 0 ? 'landing' : 'moved', '', -1]));
+    // the stones at the landings and on their way: [x, y, z, what, '', −1, course, waiting
+    // beside a ramp opening (as it is, or on its way there)]
+    if (stonesOf) {
+      const v = stonesOf(sim), o = new Float64Array(8);
+      for (const e of Gangs.stoneEntries(v)) {
+        Gangs.stoneAt(v, e, t, o);
+        const P = v.piles[e[0] === 0 ? e[1] : e[0] === 1 ? v.work[e[1]].pile : v.held[e[1]].pile];
+        out.moving.push([o[0], o[1], o[2], o[6] === 0 ? 'landing' : 'moved', '', -1, P.ci, e[0] === 2 || (e[0] === 1 && !!v.work[e[1]].held)]);
+      }
+    }
     const rt = !S.done && S.rt[S.cur];
     if (rt) {
       const L = View.courseLayout(sim, S.cur);
@@ -454,13 +463,15 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
   // One to one: each stone of `from` is paired with a different stone of `to` within r m
   // (nearest pairs first); returns the stones of `from` left without one. (So one stone that
   // stays cannot stand for two, one of which vanished.)
+  // (r: a distance, or one for each stone of `from`)
   function unmatched(from, to, r) {
-    const g = new Map(), cell = (v) => Math.floor(v / r), pairs = [];
+    const rOf = typeof r === 'function' ? r : () => r, R = Math.max(0, ...from.map(rOf));
+    const g = new Map(), cell = (v) => Math.floor(v / R), pairs = [];
     to.forEach((q, j) => { const k = `${cell(q[0])},${cell(q[2])}`; if (g.has(k)) g.get(k).push(j); else g.set(k, [j]); });
     from.forEach((p, i) => {
       for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const j of g.get(`${cell(p[0]) + a},${cell(p[2]) + b}`) || []) {
         const q = to[j], d = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
-        if (d < r) pairs.push([d, i, j]);
+        if (d < rOf(p)) pairs.push([d, i, j]);
       }
     });
     pairs.sort((a, b) => a[0] - b[0]);
@@ -470,6 +481,24 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
   }
   const nJ = { appear: 0, set: 0, vanish: 0, opening: 0, drop: 0, unloads: 0, steps: 0, setChecked: 0, closings: 0, staged: 0 }, eg = {};
   const note = (k, m) => { nJ[k]++; if (!eg[k]) eg[k] = m; };
+  // The stones of a second ago with no stone near them now (one to one, within 3.5 m). The
+  // second course ci is finished, a stone of it (and only of it: not one on a sled, nor one for
+  // the next course) may instead go over to a cell of it not set before (`closing`): the last
+  // one being fitted, within 3.5 m; one waiting beside a ramp opening, across the opening,
+  // within 25 m.
+  function vanished(prevStones, now, closing, ci) {
+    const gone = unmatched(prevStones, now, 3.5);
+    if (!closing.length) return gone;
+    const mine = (p) => p[6] === ci;
+    return [...gone.filter((p) => !mine(p)), ...unmatched(gone.filter(mine), closing, (p) => (p[7] === true ? 25 : 3.5))];
+  }
+  { // (the comparison itself: at a course's completion, a stone on a sled or one for the next
+    // course that vanishes is not taken for one going over to the finished course)
+    const cells = [[0, 20, 0], [1.3, 20, 0], [2.6, 20, 0]];
+    const was = [[5, 20.5, 0, 'sled', 'hauling', 7, -1, false], [6, 21, 0, 'landing', '', -1, 21, false], [10, 20.4, 0, 'landing', '', -1, 20, true], [1.3, 20, 0.1, 'moved', '', -1, 20, false], [12, 20, 0, 'moved', '', -1, 20, false]];
+    const g = vanished(was, [], cells, 20);
+    check(g.length === 3 && [0, 1, 4].every((k) => g.includes(was[k])), `at a course's completion only its own stones go over to it: the last being fitted in its place, one waiting beside a ramp opening; a sled's stone, one for the next course, or one of it far from any cell left that vanishes is caught (${g.length} of 3)`);
+  }
   function playStones(name, from, seconds) {
     const tr = gangTracker(), trips = new Map(), buf = new Float32Array(SLED + 200 * FIG);
     let prev = null;
@@ -492,10 +521,9 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
         // are moved at walking pace at most)
         for (const p of unmatched(cur.moving.filter((q) => q[4] !== 'loading'), prev.moving, 3.5)) note('appear', `a stone ${p[3]}${p[4] ? ` (${p[4]})` : ''} appears from nowhere at day ${day} (${p[0].toFixed(1)}, ${p[2].toFixed(1)})`);
         // every stone a second ago is near a different one now: on a sled, at a landing, moved,
-        // or just set; and the second a course is finished, a stone of it still lying (one that
-        // waited beside a ramp opening) goes over to a cell of it not set before
-        let gone = unmatched(prev.moving, [...cur.moving, ...[...cur.set].filter(([k]) => !prev.set.has(k)).map(([, q]) => q)], 3.5);
-        if (closing.length) gone = unmatched(gone, closing, 25);
+        // or just set; and the second a course is finished, a stone of it waiting beside a ramp
+        // opening goes over to a cell of it not set before
+        const gone = vanished(prev.moving, [...cur.moving, ...[...cur.set].filter(([k]) => !prev.set.has(k)).map(([, q]) => q)], closing, prev.ci);
         for (const p of gone) note('vanish', `a stone ${p[3]}${p[4] ? ` (${p[4]})` : ''} vanishes at day ${day} (${p[0].toFixed(1)}, ${p[2].toFixed(1)})`);
         if (cur.inOpening) note('opening', `${cur.inOpening} stone(s) in a ramp opening at day ${day}`);
         // a gang's stone starts being unloaded from where it was on the sled (which stands on a
