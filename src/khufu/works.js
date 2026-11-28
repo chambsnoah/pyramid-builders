@@ -6,12 +6,16 @@
 //    by Rooms.setReveal);
 //  - the three granite plugs: lowered into the foot of the Grand Gallery, resting there, and
 //    slid down into the ascending passage at the end of the build. They are not drawn while
-//    walking, so the ascending passage can still be walked as before.
+//    walking, so the ascending passage can still be walked as before;
+//  - while the access stair is built: the stockpile of its blocks north of its foot, and the
+//    blocks of the row being laid (the rows laid are part of the stair, monument.js; the men
+//    and the blocks they carry are drawn with the gangs, bubble.js).
 // Everything is a pure function of the time, so seeking or playing at any speed shows the
 // same thing.
 import * as THREE from 'three';
 import { tunnelAt, diggersAt, plugsAt, MAX_DIGGERS, DIG, FIG_S, PLUGS, PLUG_SIZE } from './sim/works.js';
 import { farFigureGeometry } from './bubble.js';
+import { stairStonesAt, MAX_STAIR_STONES, STONE } from './sim/stair.js';
 import { TX } from './textures.js';
 
 const M4 = new THREE.Matrix4(), Q = new THREE.Quaternion(), E3 = new THREE.Euler(0, 0, 0, 'YXZ'), V = new THREE.Vector3(), SC = new THREE.Vector3();
@@ -31,6 +35,12 @@ export class SpecialWorks {
     this.plugs = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ map: TX.granite.map, normalMap: TX.granite.normalMap, roughness: 0.45, color: 0xc9a59b }), PLUGS.length);
     this.plugs.name = 'plugs'; this.plugs.count = 0; this.plugs.frustumCulled = false; this.plugs.castShadow = true;
     this.group.add(this.plugs);
+    // the access stair's stockpile and the blocks of its row being laid, in the stair's stone
+    this.stairStones = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ map: TX.pave.map, normalMap: TX.pave.normalMap, roughness: 0.85, color: 0xf2e6cc }), MAX_STAIR_STONES);
+    this.stairStones.name = 'stair-blocks'; this.stairStones.count = 0; this.stairStones.frustumCulled = false;
+    this.stairStones.castShadow = true; this.stairStones.receiveShadow = true;
+    this.group.add(this.stairStones);
+    this.sst = new Float32Array(MAX_STAIR_STONES * STONE);
     this.dig = new Float32Array(MAX_DIGGERS * DIG);
     this.plug = new Float32Array(PLUGS.length * 5);
     this.info = { stage: -1, diggers: 0, plugs: 0 };
@@ -75,7 +85,16 @@ export class SpecialWorks {
       }
     }
     this.plugs.count = k; this.plugs.instanceMatrix.needsUpdate = true;
-    this.info = { stage: tn.stage, diggers: n, plugs: k };
+    // the access stair's blocks lying still
+    const ns = stairStonesAt(W, t, this.sst);
+    for (let i = 0; i < ns; i++) {
+      const o = i * STONE, b = this.sst;
+      E3.set(0, b[o + 3], 0); Q.setFromEuler(E3);
+      M4.compose(V.set(b[o], b[o + 1], b[o + 2]), Q, SC.set(b[o + 4], b[o + 5], b[o + 6]));
+      this.stairStones.setMatrixAt(i, M4);
+    }
+    this.stairStones.count = ns; this.stairStones.instanceMatrix.needsUpdate = true;
+    this.info = { stage: tn.stage, diggers: n, plugs: k, stairStones: ns };
     return tn;
   }
 }

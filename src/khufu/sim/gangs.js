@@ -1050,7 +1050,7 @@ const foldWidth = (kind) => (kind === HEAVY ? 1.2 : 0.9);
 // sets it. So a stone is always somewhere: on the sled, on the spot or the pile, on its way,
 // in its place.
 //   stonesView(sim) (sim/view.js) describes them at the model's time; stonesAt() places them.
-const PILE_W = 8, PILE_H = 2, PILE_V = 0.12; // stones across each pile, layers, m/s levering on the pile
+export const PILE_W = 8, PILE_H = 2; const PILE_V = 0.12; // stones across each pile, layers, m/s levering on the pile
 // the stock spot of sector s of a course plan: [x, z, forward x, forward z] (forward: the way
 // gangs come in, from the ramp head to the landing)
 export function stockSpot(plan, s) {
@@ -1073,11 +1073,21 @@ function pileSlot(P, kind, rank, out) {
     const q = list.q++;
     const a = (kind === 0 ? -1 : 1) * (0.5 + (q % PILE_W)) * pitch, b = (1 + Math.floor(q / PILE_W)) * pitch;
     const x = P.x + P.fx * b - P.fz * a, z = P.z + P.fz * b + P.fx * a;
-    if (Math.max(Math.abs(x), Math.abs(z)) <= lim) list.xz.push(x, z);
+    if (Math.max(Math.abs(x), Math.abs(z)) <= lim && !inOpening(P, x, z, P.sw / 2)) list.xz.push(x, z);
   }
   out[0] = list.xz[2 * need] ?? P.x; out[2] = list.xz[2 * need + 1] ?? P.z;
   out[1] = P.y + P.sh / 2 + (rank % PILE_H) * P.h;
   return out;
+}
+// does a stone r m either side of (x, z) lie over a cell of the pile's course left open where
+// a ramp arrives (rampOpening)? (The piles grow round them: the way onto the course stays clear.)
+function inOpening(P, x, z, r) {
+  if (!P.n || (!P.openings?.length && !P.trench?.length)) return false;
+  for (const dx of [-r, r]) for (const dz of [-r, r]) {
+    const i = Math.floor((x + dx + P.hw) / P.cell), k = Math.floor((z + dz + P.hw) / P.cell);
+    if (i >= 0 && k >= 0 && i < P.n && k < P.n && rampOpening(P, k * P.n + i)) return true;
+  }
+  return false;
 }
 const SA = [0, 0, 0];
 // where a pile stone delivered at td, resting at `rank`, is at time t (levered from the spot);
@@ -1099,6 +1109,7 @@ export function stoneEntries(v) {
     }
   });
   v.work.forEach((W, wi) => out.push([1, wi]));
+  (v.held || []).forEach((H, hi) => out.push([2, hi]));
   return out;
 }
 const CS = [0, 0, 0];
@@ -1112,12 +1123,16 @@ export function stoneAt(v, e, t, out) {
     still = pileAt(P, e[2], e[3], e[4], t, CS);
     out[0] = CS[0]; out[1] = CS[1]; out[2] = CS[2]; out[6] = 0; out[7] = e[2];
     out[3] = out[5] = P.sw; out[4] = P.sh;
+  } else if (e[0] === 2) { // waiting beside a ramp opening until the course is finished
+    const H = v.held[e[1]], P = v.piles[H.pile];
+    out[0] = H.x; out[1] = H.y; out[2] = H.z; out[3] = out[5] = P.sw; out[4] = P.sh; out[6] = 0; out[7] = H.kind;
+    still = -Infinity;
   } else {
     const W = v.work[e[1]], P = v.piles[W.pile];
     pileAt(P, W.kind, W.rank, W.td, W.t0, CS);
-    const k = smooth((t - W.t0) / Math.max(1e-6, W.move));
-    out[0] = CS[0] + (W.x - CS[0]) * k; out[1] = CS[1] + (P.y + P.sh / 2 - CS[1]) * k; out[2] = CS[2] + (W.z - CS[2]) * k;
-    out[3] = out[5] = P.sw; out[4] = P.sh; out[6] = t >= W.t0 + W.move ? 2 : 1; out[7] = W.kind;
+    const k = smooth((t - W.t0) / Math.max(1e-6, W.move)), y = W.y ?? P.y + P.sh / 2;
+    out[0] = CS[0] + (W.x - CS[0]) * k; out[1] = CS[1] + (y - CS[1]) * k; out[2] = CS[2] + (W.z - CS[2]) * k;
+    out[3] = out[5] = P.sw; out[4] = P.sh; out[6] = t >= W.t0 + W.move ? (W.held ? 0 : 2) : 1; out[7] = W.kind;
     still = W.t0 + W.move;
   }
   return still;
@@ -1168,6 +1183,31 @@ export function rampOpening(L, i) {
     if (x * n[0] + z * n[1] > L.hw - L.cell && Math.abs(x * t[0] + z * t[1] - u) < half) return true;
   }
   return false;
+}
+// Where the stone for opening cell i waits until the course is finished: a cell beside the
+// opening, as far out from its edge as cell i is in from it (mirrored across the edge, so each
+// waits on a cell of its own): along the course's edge for a ramp's head, across the trench
+// for a ramp inside the masonry. (i itself if there is no such cell on the course.)
+export function stagingCell(L, i) {
+  const n = L.n, ci = i % n, ck = (i / n) | 0, x = -L.hw + (ci + 0.5) * L.cell, z = -L.hw + (ck + 0.5) * L.cell;
+  const dirs = [];
+  if (L.trench) for (const [x0, x1, z0, z1] of L.trench) if (x > x0 && x < x1 && z > z0 && z < z1) {
+    // across the trench, to its nearer side
+    if (x1 - x0 < z1 - z0) dirs.push(x - x0 < x1 - x ? [-1, 0] : [1, 0], x - x0 < x1 - x ? [1, 0] : [-1, 0]);
+    else dirs.push(z - z0 < z1 - z ? [0, -1] : [0, 1], z - z0 < z1 - z ? [0, 1] : [0, -1]);
+  }
+  if (!dirs.length && L.openings) for (const [f, u, half] of L.openings) {
+    const [nr, t] = FACES[f], d = x * t[0] + z * t[1] - u;
+    if (x * nr[0] + z * nr[1] > L.hw - L.cell && Math.abs(d) < half) { const sg = d >= 0 ? 1 : -1; dirs.push([sg * t[0], sg * t[1]], [-sg * t[0], -sg * t[1]]); }
+  }
+  for (const [dx, dz] of dirs) {
+    let m = 1;
+    const cellAt = (k) => { const a = ci + Math.round(dx) * k, b = ck + Math.round(dz) * k; return a >= 0 && b >= 0 && a < n && b < n ? b * n + a : -1; };
+    while (cellAt(m) >= 0 && rampOpening(L, cellAt(m))) m++;
+    const c = cellAt(2 * m - 1);
+    if (c >= 0 && !rampOpening(L, c)) return c;
+  }
+  return i;
 }
 const STEP = 0.6;
 // how much of the course height stands under (x, z): 1 on a set stone, 0 a step's width from any
@@ -1282,9 +1322,12 @@ export function figures(trip, t, out, o = 0, surf = null) {
   // An ordinary stone is levered off ahead onto the stock spot of its sector (trip.drop), turned
   // square with the course, and let down on the bed there as the unloading ends: where the
   // stones at the landing are drawn from then on (stonesAt).
+  // (from the deck of the sled as it stood on arriving: on a stone already set, if it stopped on
+  // one, as the sled itself is drawn)
+  const arrivedY = () => (surf ? onSurface(surf, trip.ground, A[0], A[1], A[2]) : A[1]);
   if (L && trip.drop && tok.act === ACT.UNLOAD && tok.blend) {
     const d = trip.drop, e = smooth(tok.a / 0.85), v = smooth((tok.a - 0.35) / 0.65);
-    const x0 = A[0], y0 = A[1] + L[1] / 2 + deck, z0 = A[2];
+    const x0 = A[0], y0 = arrivedY() + L[1] / 2 + deck, z0 = A[2];
     out[o + 5] = x0 + (d[0] - x0) * e;
     out[o + 6] = y0 + (d[1] - y0) * v;
     out[o + 7] = z0 + (d[2] - z0) * e;
@@ -1298,7 +1341,7 @@ export function figures(trip, t, out, o = 0, surf = null) {
   // beam keeps its heading while the crew turn round for the walk back.
   if (L && trip.place && tok.act === ACT.SET && tok.blend) {
     const pl = trip.place, h = smooth(tok.a / 0.8), v = smooth((tok.a - 0.75) / 0.25);
-    const x0 = A[0], y0 = A[1] + L[1] / 2 + deck, z0 = A[2]; // on the deck as the gang arrived
+    const x0 = A[0], y0 = arrivedY() + L[1] / 2 + deck, z0 = A[2]; // on the deck as the gang arrived
     out[o + 5] = x0 + (pl[0] - x0) * h;
     out[o + 6] = y0 + (pl[1] - y0) * v;
     out[o + 7] = z0 + (pl[2] - z0) * h;

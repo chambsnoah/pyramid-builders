@@ -8,7 +8,7 @@ import { ELEM, HV } from './planner.js';
 import { GIZA, TURA, HEAVY, LAST } from './model.js';
 import { worksSchedule } from './works.js';
 import { theoryStats } from './compare.js';
-import { courseSurface, stockSpot } from './gangs.js';
+import { courseSurface, stockSpot, rampOpening, stagingCell } from './gangs.js';
 import { FACES } from './ramps/straightZigzag.js';
 
 // Live state of a queue resource at time t (see resource.js): `pend` holds the service start
@@ -108,26 +108,57 @@ const workOf = (rt) => rt.work.flatMap((list, s) => list.map((w) => [s, w[0], w[
 
 // The stones lying at the landings and those being moved to their places, in the course being
 // laid and the next one (stonesAt() in gangs.js places them at any time after this one).
+// A stone for a cell left open where a ramp arrives (rampOpening() in gangs.js) is not levered
+// into the opening, which stays clear for the gangs until the course is finished: it is moved
+// to a place beside it (stagingCell()), where it lies (on the stone set there, if one is) until
+// the course is finished and it goes over to the finished courses with the rest: `held`.
 export function stonesView(sim) {
-  const S = sim.state, piles = [], work = [];
+  const S = sim.state, piles = [], work = [], held = [];
   for (const ci of new Set([S.cur, S.look])) {
     const rt = !S.done && S.rt[ci];
     if (!rt) continue;
-    const p = sim.plan(ci);
+    const p = sim.plan(ci), L = layoutOf(sim, ci);
+    // the cells with a stone in place (claimed, and not still on its way or held beside an opening)
+    let setCells = null;
+    const isSet = (cell) => {
+      if (!setCells) {
+        setCells = new Uint8Array(p.n * p.n);
+        const moving = new Set(rt.work.flatMap((list, s) => list.map((w) => `${s}:${w[0]}:${w[1]}`)));
+        for (let s = 0; s < rt.nSec; s++) for (const [kind, list, c] of [[0, p.sectors[s].giza, rt.gClaim[s]], [1, p.sectors[s].tura, rt.tClaim[s]]]) for (let j = 0; j < c; j++) if (!moving.has(`${s}:${kind}:${j}`) && !rampOpening(L, list[j])) setCells[list[j]] = 1;
+      }
+      return setCells[cell] === 1;
+    };
+    const at = (cell) => [-p.hw + ((cell % p.n) + 0.5) * p.cell, -p.hw + (((cell / p.n) | 0) + 0.5) * p.cell];
+    // where the stone for an opening cell waits: [x, z, y of its middle]
+    const stage = (cell) => { const c = stagingCell(L, cell), [x, z] = at(c); return [x, z, p.y0 + (isSet(c) ? p.h : 0) + (p.h * 0.97) / 2]; };
     for (let s = 0; s < rt.nSec; s++) {
-      const gp = rt.gPile[s], tp = rt.tPile[s], wk = rt.work[s];
-      if (!gp.length && !tp.length && !wk.length) continue;
+      const gp = rt.gPile[s], tp = rt.tPile[s], wk = rt.work[s], sec = p.sectors[s];
+      // the stones set in openings of this sector (claimed and no longer being moved)
+      const inWork = new Set(wk.map((w) => `${w[0]}:${w[1]}`)), hs = [];
+      for (const [kind, list, c] of [[0, sec.giza, rt.gClaim[s]], [1, sec.tura, rt.tClaim[s]]]) for (let j = 0; j < c; j++) if (!inWork.has(`${kind}:${j}`) && rampOpening(L, list[j])) hs.push([kind, list[j]]);
+      if (!gp.length && !tp.length && !wk.length && !hs.length) continue;
       const [x, z, fx, fz] = stockSpot(p, s), pi = piles.length;
       const top = (a) => a.slice(-6).reverse(); // (the top ones are still being levered onto the pile)
-      piles.push({ ci, s, x, z, fx, fz, y: COURSES[ci].y0, cell: p.cell, hw: p.hw, h: p.h, sw: p.cell * 0.96, sh: p.h * 0.97, gn: gp.length, tn: tp.length, gTop: top(gp), tTop: top(tp) });
-      const sec = p.sectors[s];
+      // (with the course's ramp openings: the piles grow round them, pileSlot() in gangs.js)
+      piles.push({ ci, s, x, z, fx, fz, y: COURSES[ci].y0, cell: p.cell, hw: p.hw, h: p.h, n: p.n, openings: L.openings, trench: L.trench, sw: p.cell * 0.96, sh: p.h * 0.97, gn: gp.length, tn: tp.length, gTop: top(gp), tTop: top(tp) });
       for (const [kind, i, t0, t1, move, rank, td] of wk) {
         const cell = kind === 0 ? sec.giza[i] : sec.tura[i];
-        work.push({ pile: pi, kind, i, t0, t1, move, rank, td, x: -p.hw + ((cell % p.n) + 0.5) * p.cell, z: -p.hw + (((cell / p.n) | 0) + 0.5) * p.cell });
+        if (rampOpening(L, cell)) { const [hx, hz, hy] = stage(cell); work.push({ pile: pi, kind, i, t0, t1, move, rank, td, x: hx, z: hz, y: hy, held: 1 }); continue; }
+        const [cx, cz] = at(cell);
+        work.push({ pile: pi, kind, i, t0, t1, move, rank, td, x: cx, z: cz });
       }
+      for (const [kind, cell] of hs) { const [hx, hz, hy] = stage(cell); held.push({ pile: pi, kind, x: hx, z: hz, y: hy }); }
     }
   }
-  return { t: S.t, piles, work };
+  return { t: S.t, piles, work, held };
+}
+// course layouts, kept per run (they only depend on the plan)
+const layouts = new WeakMap();
+function layoutOf(sim, ci) {
+  let m = layouts.get(sim);
+  if (!m) layouts.set(sim, (m = new Map()));
+  if (!m.has(ci)) m.set(ci, courseLayout(sim, ci));
+  return m.get(ci);
 }
 
 // Where each block of course ci goes, in setting order, for drawing the part-laid course.

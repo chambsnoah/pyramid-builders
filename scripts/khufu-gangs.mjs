@@ -21,11 +21,19 @@
 // 5. Nobody walks through anything: at 60 moments over the build, every person of every gang
 //    placed as the page places them (on the course being laid as it is drawn), and counted:
 //    people of two gangs in the same spot, people inside another gang's sled, people inside
-//    the stones already set, and people standing in the air or in the ground.
+//    the stones already set (as drawn at that moment: not one still on its way, but the
+//    granite lining), and people standing in the air or in the ground; and stones lying on
+//    nothing (by their place in their pile).
+// 6. Stones never jump: played second by second, every stone is matched one to one with one a
+//    second before (or a block just set), across a course's completion too, when the stones
+//    still lying beside its ramp openings go into the finished course; no stone is moved into
+//    a cell left open where a ramp arrives; and a stone starts being unloaded where it was on
+//    the sled.
 import { runFull, DAY, MONTH, YEAR, T, NT, TASK, HEAVY, tagOf } from '../src/khufu/sim/index.js';
 import * as View from '../src/khufu/sim/view.js';
 import { COURSES, halfWidthAt } from '../src/khufu/data.js';
 import * as Gangs from '../src/khufu/sim/gangs.js';
+import { HV } from '../src/khufu/sim/planner.js';
 const { gangTracker, gangTrips, figures, crewSpec, tokenAt, tripHorizon, capBack, rampScene, terrainY, ACT, ACT_NAME, SLED, FIG, KN } = Gangs;
 
 let failed = 0;
@@ -281,12 +289,22 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
     const t = (0.3 + k * 0.325) * YEAR + (k % 10) * 3600;
     if (t >= end) break;
     const sim = at.seekTo(t), R = rampScene(sim), surf = surfOf(sim), day = (t / DAY).toFixed(2);
-    // the stones of the course being laid, as drawn
+    // the stones of the course being laid, as drawn at t: those claimed, but not one still on
+    // its way to its place (a claim is made as the stone is taken, before it arrives), nor
+    // where a ramp arrives; and the granite lining set (not the roof beams, which lie across
+    // their openings)
     const vs = View.viewState(sim);
     let L = null, set = null;
     if (vs.course) {
       L = View.courseLayout(sim, vs.course.ci); set = new Uint8Array(L.n * L.n);
-      for (let s = 0; s < L.sectors; s++) for (const [o, c] of [[L.off[2 * s], vs.course.gClaim[s]], [L.off[2 * s + 1], vs.course.tClaim[s]]]) for (let j = 0; j < c; j++) if (!open(L, L.cells[o + j])) set[L.cells[o + j]] = 1;
+      const away = new Set(vs.course.work.filter((w) => w[3] > t).map((w) => `${w[0]}:${w[1]}:${w[2]}`));
+      for (let s = 0; s < L.sectors; s++) for (const [kind, o, c] of [[0, L.off[2 * s], vs.course.gClaim[s]], [1, L.off[2 * s + 1], vs.course.tClaim[s]]]) for (let j = 0; j < c; j++) if (!open(L, L.cells[o + j]) && !away.has(`${s}:${kind}:${j}`)) set[L.cells[o + j]] = 1;
+      vs.course.heavyState.forEach((st, j) => {
+        const H = L.heavy, b = j * HV;
+        if (st !== 2 || H[b + 6] === 1) return;
+        const i = Math.floor((H[b] + L.hw) / L.cell), q = Math.floor((H[b + 1] + L.hw) / L.cell);
+        if (i >= 0 && q >= 0 && i < L.n && q < L.n) set[q * L.n + i] = 1;
+      });
     }
     const cellAt = (x, z) => { const i = Math.floor((x + L.hw) / L.cell), q = Math.floor((z + L.hw) / L.cell); return i >= 0 && q >= 0 && i < L.n && q < L.n ? [i, q] : null; };
     // how far (x, z) is inside cell [i, q] (negative: outside)
@@ -360,18 +378,21 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
       if (!p.ledge && p.y > up + 0.15) note('air', `gang ${p.g} man ${p.j} (${p.act}) ${(p.y - up).toFixed(2)} m in the air at day ${day}`);
       if (!p.ledge && p.y < down - 0.15) note('under', `gang ${p.g} man ${p.j} (${p.act}) ${(down - p.y).toFixed(2)} m in the ground at day ${day}`);
     }
-    // stones lying at the landings (the bottom layer): on the ground, the bed or a stone set
-    if (View.stonesView) Gangs.stonesAt(View.stonesView(sim), t, (x, y, z, sx, sy, sz, st) => {
-      if (st !== 0) return;
-      const bottom = y - sy / 2, sp = support(x, z);
-      if (bottom > sp + sy) return; // (an upper layer)
+    // stones lying at the landings (the bottom layer of a pile, by its place in the pile): on
+    // the ground, the bed or a stone set
+    if (View.stonesView) { const v = View.stonesView(sim), o = new Float64Array(8); for (const e of Gangs.stoneEntries(v)) {
+      // (not a stone on its way, nor an upper layer of a pile; a stone waiting beside a ramp
+      // opening lies on its own, on the bed or the stone set under it)
+      if (!(e[0] === 2 || (e[0] === 0 && e[3] % Gangs.PILE_H === 0))) continue;
+      Gangs.stoneAt(v, e, t, o);
+      const [x, y, z, , sy] = o, bottom = y - sy / 2, sp = support(x, z);
       // (stones for the next course, delivered before it opens, lie on top of this one, which is
       // still being laid: over a stone not yet set they are a course high in the air; counted
       // apart)
       const next = L && Math.abs(bottom - L.y0 - L.h) < 0.05;
       n.lying++;
       if (bottom > sp + 0.15) { if (next) n.nextAir++; else note('stoneAir', `a stone lying at a landing ${(bottom - sp).toFixed(2)} m in the air at day ${day} (${x.toFixed(1)}, ${z.toFixed(1)})`); }
-    });
+    } }
   }
   console.log(`  sleds in the air: ${n.sledAir}; stones lying at the landings: ${n.lying}, ${n.stoneAir} of them in the air (and ${n.nextAir} for the next course over a stone of this one not yet set)`);
   console.log(`  ${n.people} people placed at 60 moments: ${n.pairs} pairs of people of two gangs in one spot (${n.corner} at a switchback), ${n.sled} in another gang's sled, ${n.stone} in a stone already set, ${n.air} in the air, ${n.under} in the ground`);
@@ -410,7 +431,15 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
     if (stonesOf) Gangs.stonesAt(stonesOf(sim), t, (x, y, z, sx, sy, sz, st) => out.moving.push([x, y, z, st === 0 ? 'landing' : 'moved', '', -1]));
     const rt = !S.done && S.rt[S.cur];
     if (rt) {
-      const L = View.courseLayout(sim, S.cur), work = new Set((rt.work || []).flatMap((list, sct) => list.map((w) => `${sct}:${w[0]}:${w[1]}`)));
+      const L = View.courseLayout(sim, S.cur);
+      // no stone is moved into, or lies in, a cell left open where a ramp arrives (a gang's sled
+      // comes onto the course through it with its stone: not counted)
+      out.inOpening = out.moving.filter(([x, y, z, what]) => {
+        if (what === 'sled') return false;
+        const i = Math.floor((x + L.hw) / L.cell), q = Math.floor((z + L.hw) / L.cell);
+        return i >= 0 && q >= 0 && i < L.n && q < L.n && Math.abs(y - L.y0 - L.h / 2) < L.h / 2 && open(L, q * L.n + i);
+      }).length;
+      const work = new Set((rt.work || []).flatMap((list, sct) => list.map((w) => `${sct}:${w[0]}:${w[1]}`)));
       for (let sct = 0; sct < L.sectors; sct++) for (const [o, c, kind] of [[L.off[2 * sct], rt.gClaim[sct], 0], [L.off[2 * sct + 1], rt.tClaim[sct], 1]]) {
         for (let j = 0; j < c; j++) {
           const i = L.cells[o + j];
@@ -422,8 +451,24 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
     }
     return out;
   }
-  const near = (list, p, r) => list.some((q) => Math.abs(q[0] - p[0]) < r && Math.abs(q[2] - p[2]) < r && Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < r);
-  const nJ = { appear: 0, set: 0, vanish: 0, steps: 0, setChecked: 0 }, eg = {};
+  // One to one: each stone of `from` is paired with a different stone of `to` within r m
+  // (nearest pairs first); returns the stones of `from` left without one. (So one stone that
+  // stays cannot stand for two, one of which vanished.)
+  function unmatched(from, to, r) {
+    const g = new Map(), cell = (v) => Math.floor(v / r), pairs = [];
+    to.forEach((q, j) => { const k = `${cell(q[0])},${cell(q[2])}`; if (g.has(k)) g.get(k).push(j); else g.set(k, [j]); });
+    from.forEach((p, i) => {
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (const j of g.get(`${cell(p[0]) + a},${cell(p[2]) + b}`) || []) {
+        const q = to[j], d = Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]);
+        if (d < r) pairs.push([d, i, j]);
+      }
+    });
+    pairs.sort((a, b) => a[0] - b[0]);
+    const ui = new Set(), uj = new Set();
+    for (const [, i, j] of pairs) if (!ui.has(i) && !uj.has(j)) { ui.add(i); uj.add(j); }
+    return from.filter((_, i) => !ui.has(i));
+  }
+  const nJ = { appear: 0, set: 0, vanish: 0, opening: 0, drop: 0, unloads: 0, steps: 0, setChecked: 0, closings: 0, staged: 0 }, eg = {};
   const note = (k, m) => { nJ[k]++; if (!eg[k]) eg[k] = m; };
   function playStones(name, from, seconds) {
     const tr = gangTracker(), trips = new Map(), buf = new Float32Array(SLED + 200 * FIG);
@@ -433,17 +478,45 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
       for (const x of u.trips) trips.set(x.g, x);
       const surf = View.courseSurfaceOf ? View.courseSurfaceOf(sim) : null;
       const cur = snapshotStones(sim, t, trips, surf, buf), day = (t / DAY).toFixed(4);
-      if (prev && prev.ci === sim.state.cur) {
-        // every stone here now was near one a second ago (a run is 3.5 m/s; stones are moved
-        // at walking pace at most)
-        for (const p of cur.moving) if (p[4] !== 'loading' && !near(prev.moving, p, 3.5)) note('appear', `a stone ${p[3]}${p[4] ? ` (${p[4]})` : ''} appears from nowhere at day ${day} (${p[0].toFixed(1)}, ${p[2].toFixed(1)})`);
-        // every stone a second ago is near one now (on a sled, at a landing, moved, or set)
-        const nowAll = [...cur.moving, ...[...cur.set.values()]];
-        for (const p of prev.moving) if (!near(nowAll, p, 3.5)) note('vanish', `a stone ${p[3]}${p[4] ? ` (${p[4]})` : ''} vanishes at day ${day} (${p[0].toFixed(1)}, ${p[2].toFixed(1)})`);
-        // a block newly set was in that place a second ago
-        for (const [k, p] of cur.set) if (!prev.set.has(k)) { nJ.setChecked++; if (!near(prev.moving, p, 0.3)) note('set', `a block is set at day ${day} (${p[0].toFixed(1)}, ${p[2].toFixed(1)}) with no stone there a second before`); }
+      if (prev) {
+        // the blocks set this second: in the course being laid, and, the second a course is
+        // finished, the rest of it, which goes over to the finished courses
+        const closing = [];
+        if (prev.ci !== sim.state.cur && prev.ci >= 0) {
+          nJ.closings++;
+          const L = View.courseLayout(sim, prev.ci);
+          for (const i of L.cells) if (!prev.set.has(`${prev.ci}:${i}`)) closing.push([-L.hw + ((i % L.n) + 0.5) * L.cell, L.y0 + L.h / 2, -L.hw + (((i / L.n) | 0) + 0.5) * L.cell]);
+          for (let j = 0; j < L.heavy.length / HV; j++) if (!prev.set.has(`${prev.ci}:h${j}`)) closing.push([L.heavy[j * HV], L.y0 + L.h / 2, L.heavy[j * HV + 1]]);
+        }
+        // every stone here now was near a different one a second ago (a run is 3.5 m/s; stones
+        // are moved at walking pace at most)
+        for (const p of unmatched(cur.moving.filter((q) => q[4] !== 'loading'), prev.moving, 3.5)) note('appear', `a stone ${p[3]}${p[4] ? ` (${p[4]})` : ''} appears from nowhere at day ${day} (${p[0].toFixed(1)}, ${p[2].toFixed(1)})`);
+        // every stone a second ago is near a different one now: on a sled, at a landing, moved,
+        // or just set; and the second a course is finished, a stone of it still lying (one that
+        // waited beside a ramp opening) goes over to a cell of it not set before
+        let gone = unmatched(prev.moving, [...cur.moving, ...[...cur.set].filter(([k]) => !prev.set.has(k)).map(([, q]) => q)], 3.5);
+        if (closing.length) gone = unmatched(gone, closing, 25);
+        for (const p of gone) note('vanish', `a stone ${p[3]}${p[4] ? ` (${p[4]})` : ''} vanishes at day ${day} (${p[0].toFixed(1)}, ${p[2].toFixed(1)})`);
+        if (cur.inOpening) note('opening', `${cur.inOpening} stone(s) in a ramp opening at day ${day}`);
+        // a gang's stone starts being unloaded from where it was on the sled (which stands on a
+        // stone already set if it stopped on one)
+        // (looked at either side of the moment the unloading begins)
+        for (const p of cur.moving) if (p[4] === 'unloading') {
+          const q = prev.moving.find((r) => r[5] === p[5] && r[3] === 'sled');
+          if (!q || q[4] === 'unloading') continue;
+          const trip = trips.get(p[5]), tu = tokenAt(trip, t).t0;
+          figures(trip, tu - 1e-3, buf, 0, surf); const before = [buf[5], buf[6], buf[7]];
+          figures(trip, tu + 1e-3, buf, 0, surf);
+          nJ.unloads++;
+          const d = Math.hypot(buf[5] - before[0], buf[6] - before[1], buf[7] - before[2]);
+          if (d > 0.01) note('drop', `gang ${p[5]}'s stone moves ${d.toFixed(2)} m (${(buf[6] - before[1]).toFixed(2)} m up) the instant it starts unloading, at day ${day}`);
+        }
+        // a block newly set in the course being laid was in that place a second ago
+        const setNow = [...cur.set].filter(([k]) => !prev.set.has(k)).map(([, p]) => p);
+        nJ.setChecked += setNow.length;
+        for (const p of unmatched(setNow, prev.moving, 0.3)) note('set', `a block is set at day ${day} (${p[0].toFixed(1)}, ${p[2].toFixed(1)}) with no stone there a second before`);
       }
-      cur.ci = sim.state.cur;
+      cur.ci = sim.state.done ? -1 : sim.state.cur;
       prev = cur; nJ.steps++;
     }
     void name;
@@ -451,10 +524,18 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
   playStones('a working morning (year 7)', 7 * YEAR + 30 * DAY + 3600, 2400);
   playStones('across course 20 complete', course(19) - 1200, 2400);
   playStones('high up (course 150)', S0.courseOpen[149] + DAY + 3600, 1200);
+  // stones for cells left open at a ramp's head: moved beside the opening, set, then waiting
+  // there (the first such moment from course 21 on, looked for every half hour)
+  for (let t = S0.courseOpen[20]; t < S0.courseDone[40]; t += 1800) {
+    const w = View.stonesView(at.seekTo(t)).work.find((x) => x.held && x.t0 > t - 1800);
+    if (w) { nJ.staged++; playStones('a stone for a ramp opening', w.t0 - 30, w.t1 - w.t0 + 90); break; }
+  }
   console.log(`  stones played over ${nJ.steps} s: ${nJ.appear} appear from nowhere, ${nJ.vanish} vanish, ${nJ.set} blocks set where no stone was (of ${nJ.setChecked} set)`);
-  for (const k of ['appear', 'vanish', 'set']) if (eg[k]) console.log(`    e.g. ${eg[k]}`);
-  check(nJ.setChecked > 20, `blocks were set in the windows played (${nJ.setChecked})`);
+  for (const k of ['appear', 'vanish', 'set', 'opening', 'drop']) if (eg[k]) console.log(`    e.g. ${eg[k]}`);
+  check(nJ.setChecked > 20 && nJ.closings > 0, `blocks were set in the windows played (${nJ.setChecked}), and a course was finished in one (${nJ.closings})`);
   check(nJ.appear === 0 && nJ.vanish === 0 && nJ.set === 0, 'every stone goes from the sled to the landing to its place without jumping');
+  check(nJ.unloads > 10 && nJ.drop === 0, `each stone starts being unloaded where it was on the sled (${nJ.drop} drops in ${nJ.unloads} unloadings)`);
+  check(nJ.staged === 1 && nJ.opening === 0, `a stone for a ramp opening was played being set (${nJ.staged}); no stone is ever moved into, or lies in, an opening (${nJ.opening})`);
 }
 
 console.log(failed ? `${failed} check(s) failed` : 'all checks passed');

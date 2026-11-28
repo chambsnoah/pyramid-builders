@@ -22,10 +22,12 @@
 //    which is after the time the timeline covers; here it is the last thing before the end.)
 //  - The access stair up to the entrance (not historical: the casing was smooth, and the
 //    model adds it so the entrance can be walked to). It is built after the capstone, once the
-//    ramps are down, by one crew, in layers at the heights of the pyramid's courses; the
-//    timeline runs on until it is finished (W.stair.t1, the summary's finishT).
+//    ramps are down, in layers at the heights of the pyramid's courses, by pairs of men carrying
+//    small blocks up it (stair.js); the timeline runs on until it is finished (W.stair.t1, the
+//    summary's finishT).
 // No three.js, no DOM: this runs in the worker, in the page and in Node.
-import { COURSES, ELEMENTS, LEVELS, STAIR, ENTRANCE_Y, floorY, ceilY, courseAt } from '../data.js';
+import { COURSES, ELEMENTS, LEVELS, floorY, ceilY, courseAt } from '../data.js';
+import { stairSchedule } from './stair.js';
 import { DAY } from './params.js';
 
 const D = Math.PI / 180;
@@ -73,32 +75,8 @@ const PLUG_X = (ASC.x0 + ASC.x1) / 2;
 const SLIDE_V = 0.4; // m/s, a controlled slide on a wetted bed, checked by ropes
 const SLIDE_GAP = 120; // s between one plug and the next
 
-// ---- the access stair ----------------------------------------------------------------
-const STAIR_RATE = 20; // m³ of stair masonry a day: one crew, about 8 blocks
-// its layers: [top, volume (m³)], at the pyramid's course heights up to the sill
-export const STAIR_LAYERS = (() => {
-  const w = STAIR.x1 - STAIR.x0, out = [];
-  for (let y0 = 0, i = 0; y0 < ENTRANCE_Y - 1e-6; i++) {
-    const y1 = Math.min(COURSES[i].y1, ENTRANCE_Y);
-    let v = 0;
-    for (const [za, zb, h] of STAIR.columns) v += w * (zb - za) * Math.max(0, Math.min(h, y1) - y0);
-    out.push([y1, v]);
-    y0 = y1;
-  }
-  return out;
-})();
-// the layers' finishing times from t0, one after the other at STAIR_RATE
-function stairSchedule(t0) {
-  let t = t0;
-  const done = STAIR_LAYERS.map(([y, v]) => [y, (t += (v / STAIR_RATE) * DAY)]);
-  return { t0, t1: t, done };
-}
-// How high the stair stands at time t: the top of its last finished layer (0 before it is begun)
-export function stairAt(W, t) {
-  let y = 0;
-  for (const [top, td] of W.stair.done) { if (t < td) break; y = top; }
-  return y;
-}
+// ---- the access stair: see stair.js ---------------------------------------------------
+export { STAIR_LAYERS, stairAt } from './stair.js';
 
 // The whole schedule, from the run's summary (courseOpen, courseDone, elemDone, endT, elem).
 export function worksSchedule(sum) {

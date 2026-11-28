@@ -155,8 +155,9 @@ function pyramidGeometry(y0, y1, uvFor) {
 }
 
 // A stone stair as one stepped profile (no overlapping boxes), with world-space UVs, built
-// up to height yb (each column of the profile cut off there: the stair rises in layers).
-function stairGeometry(yb = ENTRANCE_Y) {
+// up to height yb (each column of the profile cut off there: the stair rises in layers), and
+// to y1 from zFrom on (the rows of the layer being laid so far, from the face outward).
+function stairGeometry(yb = ENTRANCE_Y, y1 = yb, zFrom = Infinity) {
   const { x0, x1 } = STAIR;
   const pos = [], nor = [], uv = [];
   const quad = (pts, nrm) => {
@@ -172,7 +173,11 @@ function stairGeometry(yb = ENTRANCE_Y) {
     quad([[x0, 0, za], [x0, 0, zb], [x0, h, zb], [x0, h, za]], [-1, 0, 0]);
     quad([[x1, 0, za], [x1, h, za], [x1, h, zb], [x1, 0, zb]], [1, 0, 0]);
   };
-  for (const [za, zb, h] of STAIR.columns) if (yb > 0) column(za, zb, Math.min(h, yb));
+  for (const [za, zb, h] of STAIR.columns) {
+    const zm = Math.min(zb, Math.max(za, zFrom)); // (split where the layer being laid begins)
+    if (zm > za && yb > 0) column(za, zm, Math.min(h, yb));
+    if (zb > zm && y1 > 0) column(zm, zb, Math.min(h, y1));
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
@@ -208,6 +213,7 @@ export class Monument {
     this.cap.receiveShadow = true; this.cap.castShadow = true; this.cap.visible = false; this.cap.name = 'cap';
     this.group.add(this.cap);
     this.stairY = ENTRANCE_Y; // (the finished stair until the timeline says otherwise)
+    this.stairKey = `${ENTRANCE_Y}`;
     this.stair = new THREE.Mesh(stairGeometry(), this.mats.stair);
     this.stair.castShadow = true; this.stair.receiveShadow = true; this.stair.name = 'stair';
     this.group.add(this.stair);
@@ -274,15 +280,17 @@ export class Monument {
     this.pyramidion.visible = complete && !this.hull.visible;
     this.cap.visible = this.built > 0 && !complete;
     // (the access stair is built after the capstone, once the ramps are down: setStair)
-    this.stair.visible = complete && this.stairY > 0;
+    this.stair.visible = complete && this.stairKey !== '0';
   }
 
-  // the access stair built up to height y (0: not begun; ENTRANCE_Y: finished)
-  setStair(y) {
-    if (y === this.stairY) return;
-    this.stairY = y;
+  // the access stair built up to height y (0: not begun; ENTRANCE_Y: finished), and to y1 from
+  // zFrom on (the layer being laid: sim/stair.js stairState)
+  setStair(y, y1 = y, zFrom = Infinity) {
+    const key = y1 > y && zFrom < Infinity ? `${y}|${y1}|${zFrom}` : `${y}`;
+    if (key === this.stairKey) return;
+    this.stairY = y; this.stairKey = key;
     this.stair.geometry.dispose();
-    this.stair.geometry = stairGeometry(y);
+    this.stair.geometry = stairGeometry(y, y1, zFrom);
     this.updateVisibility();
   }
 

@@ -14,7 +14,8 @@ import { WorkingCourse } from './working.js';
 import { Bubble } from './bubble.js';
 import { SLED, FIG } from './sim/gangs.js';
 import { SpecialWorks } from './works.js';
-import { TUNNEL, stairAt } from './sim/works.js';
+import { TUNNEL } from './sim/works.js';
+import { stairState } from './sim/stair.js';
 import { SimClient, Timeline, clockText } from './timeline.js';
 import { THEORY_IDS } from './sim/ramps/index.js';
 import { StatsPanel } from './statsPanel.js';
@@ -324,23 +325,34 @@ function setCourses(n, capstone = true) {
   collision.topY = top;
   revealTop = !monument.complete ? top + 0.001 : null;
   applyReveal();
-  // new masonry may have risen through the walker (standing on a lower cap): lift it to the
-  // nearest floor with room above, or leave walking if there is none
+  liftWalker();
+  $('courseLabel').textContent = monument.complete ? `all ${COURSE_COUNT}` : `${monument.built} · ${top.toFixed(1)} m`;
+  if (!slider.matches(':active')) slider.value = monument.built;
+}
+// New masonry, or a layer of the access stair, may have risen through the walker (standing on
+// what was there before; a seek can raise it by several layers at once): lift it to the nearest
+// floor with room above, or leave walking if there is none
+function liftWalker() {
   if (walker.enabled && !walker.passable(walker.pos.x, walker.pos.z, walker.pos.y)) {
     const pitch = walker.pitch;
     walker.teleport(walker.pos.clone(), walker.yaw);
     walker.pitch = pitch;
     if (!walker.passable(walker.pos.x, walker.pos.z, walker.pos.y)) setWalk(false);
   }
-  $('courseLabel').textContent = monument.complete ? `all ${COURSE_COUNT}` : `${monument.built} · ${top.toFixed(1)} m`;
-  if (!slider.matches(':active')) slider.value = monument.built;
 }
-// the access stair, built after the capstone (stairAt in sim/works.js): drawn and walked on
-// up to the height it has reached
+// the access stair, built after the capstone (stairState in sim/stair.js): drawn and walked on
+// as far as it is laid
+const stairNow = {};
+let stairShown = '';
 function setStair(t) {
-  const y = !monument.complete ? 0 : works.W ? stairAt(works.W, t) : ENTRANCE_Y;
-  monument.setStair(y);
+  const st = !monument.complete ? null : works.W ? stairState(works.W, t, stairNow) : null;
+  const y = !monument.complete ? 0 : st ? st.y0 : ENTRANCE_Y, laying = st && st.layer >= 0;
+  monument.setStair(y, laying ? st.y1 : y, laying ? st.zFrom : Infinity);
   collision.stairY = y >= ENTRANCE_Y ? Infinity : y; // (finished: its rails stand above the top steps too)
+  collision.stairTop = laying ? { y1: st.y1, zFrom: st.zFrom } : null;
+  // (only when what is walked on changes: the frame loop calls this every frame)
+  const shown = laying ? `${y}|${st.y1}|${st.zFrom}` : `${y}`;
+  if (shown !== stairShown) { stairShown = shown; liftWalker(); }
 }
 // Before the model has run the slider cuts the static monument; after, it jumps the timeline
 // to the moment that course was finished.
@@ -365,6 +377,7 @@ const client = new SimClient({
     stats.setRun(summary);
     bubble.reset();
     works.setSchedule(summary.works);
+    bubble.setStair(summary.works); // (the crew building the access stair)
     const restarted = timeline.ready; // the worker was restarted after a crash: stay where we were
     timeline.setRun(summary);
     let t = summary.finishT; // by default, the finished monument and its stair (as before the model has run)
@@ -560,7 +573,8 @@ function frame() {
   const dt = Math.min(clock.getDelta(), 0.1);
   if (tour.active) tour.update(dt); else timeline.tick(dt);
   if (timeline.ready) working.frame(timeline.t); // (stones at the landings and on their way)
-  if (timeline.ready && bubble.visible && !(tour.active && tour.drewBubble)) bubble.update(timeline.t, camera, dt);
+  // (with the gangs hidden once the build is done, the bubble still draws the stair's crew)
+  if (timeline.ready && !(tour.active && tour.drewBubble)) bubble.update(timeline.t, camera, dt, bubble.visible);
   // the tunnel's cut and its drawn face, diggers and plugs from the same time sample
   if (timeline.ready) { const tn = works.update(timeline.t, walker.enabled, camera); if (tn) { tunnelNow = tn; applyReveal(); } }
   if (timeline.ready) setStair(timeline.t);
