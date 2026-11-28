@@ -266,6 +266,17 @@ check(sum.milestones.some((m) => m.label === 'Access stair built' && m.t === st.
     sets++;
     if (pairs[3 * p] !== 2 || Math.hypot(stones[o] - B.x, stones[o + 1] - B.y, stones[o + 2] - B.z) > 0.01) { misplaced++; note('set', [b, pairs[3 * p]]); }
   }
+  // a block taken off its stack starts on the top of it (the last stacks hold fewer blocks)
+  let liftBad = 0, lifts = 0;
+  for (let b = 0; b < NB; b++) {
+    const T = SC.tripTimes(W, b), [p, q, i] = SC.stackOf(b);
+    SC.stairCrewAt(W, T.tp0 + 0.01, out, pairs, stones);
+    const o = pairs[3 * p + 1] * STN, holds = Math.min(SC.STACK, Math.ceil((NB - p) / P) - q * SC.STACK);
+    const tierBase = (Math.ceil((holds - i) / 16) - 1) * (SC.STACK_H / 4);
+    lifts++;
+    if (pairs[3 * p + 1] < 0 || Math.abs(stones[o + 1] - stones[o + 5] / 2 - tierBase) > 0.01) { liftBad++; note('lift', [b, stones[o + 1] - stones[o + 5] / 2, tierBase]); }
+  }
+  check(liftBad === 0, `every block is taken from the top tier of its stack, the last (smaller) stacks too (${liftBad} of ${lifts} not) ${ex.lift ? JSON.stringify(ex.lift) : ''}`);
   const pileAt = (t) => { const k = SC.stairStonesAt(W, t, pile); let v = 0; for (let i = 0; i < k; i++) if (pile[i * STN + 4] === SC.STACK_W) v += pile[i * STN + 4] * pile[i * STN + 5] * pile[i * STN + 6]; return v; }; // (the stacks, not the blocks of the row being laid)
   console.log(`  the crew: ${P} pairs and an overseer, ${n} moments 1 s apart; the stockpile ${pileAt(st.t0).toFixed(0)} m³ at the start`);
   check(close === 0, `nobody comes within 0.4 m of a man of another pair, nor within 0.6 m of his own partner (${close}) ${ex.close || ex.pair ? JSON.stringify(ex.close || ex.pair) : ''}`);

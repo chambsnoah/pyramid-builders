@@ -114,6 +114,17 @@ test('the access stair is built after the capstone, and is walked on as far as i
   r = await look(tMid + 60, yMid);
   expect(r).toEqual({ shown: true, y: yMid, top: expect.closeTo(yMid, 3), crew: CREW, lying: expect.any(Number) });
   expect(r.lying).toBeGreaterThan(20);
+  // halfway through its first layer: the rows laid are walked on already (the height below
+  // them is the ground)
+  {
+    const [a0, b0] = W.stair.layers[0], t0 = (a0 + b0) / 2, s0 = stairState(W, t0);
+    expect(s0).toMatchObject({ layer: 0, y0: 0 });
+    await seekTo(page, t0);
+    await look(t0, 0);
+    await page.waitForFunction((key) => __khufu.monument.stairKey === key, `0|${s0.y1}|${s0.zFrom}`);
+    const r0 = await page.evaluate(({ x, z }) => [z + 0.1, z - 0.6].map((zz) => { const c = __khufu.collision.column(x, zz); return c[c.length - 1].y1; }).concat(__khufu.monument.stair.visible), { x: P.x, z: s0.zFrom });
+    expect(r0).toEqual([expect.closeTo(s0.y1, 3), expect.closeTo(0, 3), true]);
+  }
   // halfway through its fourth layer: laid from the face out to zFrom, and walked on as laid
   // (on the axis just south of zFrom at the layer's height, just north of it at the one below)
   const [ta, tb] = W.stair.layers[3], tL = (ta + tb) / 2, st = stairState(W, tL);
@@ -139,6 +150,14 @@ test('the access stair is built after the capstone, and is walked on as far as i
   const w = await page.evaluate(({ x, z }) => { const K = __khufu, c = K.collision.column(x, z); return { on: K.walker.enabled, y: K.walker.pos.y, top: c[c.length - 1].y1 }; }, P);
   expect(w.top - st.y0).toBeGreaterThan(0.45);
   expect(w).toEqual({ on: true, y: expect.closeTo(w.top, 2), top: w.top });
+});
+
+// ?courses=all opens on the finished monument: the end of the timeline, the stair built
+test('?courses=all opens on the finished monument and its stair', async ({ page }) => {
+  await openKhufu(page, '?courses=all');
+  const r = await page.evaluate(() => ({ t: __khufu.timeline.t, finishT: __khufu.summary.finishT }));
+  expect(r.t).toBe(r.finishT);
+  await page.waitForFunction((y) => __khufu.monument.stairY === y && __khufu.monument.stair.visible, ENTRANCE_Y);
 });
 
 test('playing moves the time on and the model with it; pausing stops it', async ({ page }) => {

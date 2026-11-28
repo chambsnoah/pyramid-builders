@@ -362,7 +362,9 @@ slider.addEventListener('input', () => {
   const S = client.summary;
   timeline.seek(n >= COURSE_COUNT ? S.finishT : S.courseDone[n - 1]);
 });
-setCourses(+(params.get('courses') || COURSE_COUNT));
+// ?courses=n, or ?courses=all (the finished monument)
+const coursesParam = () => { const c = params.get('courses'); return !c || c === 'all' ? COURSE_COUNT : +c; };
+setCourses(coursesParam());
 slider.value = monument.built;
 
 // ---- the event model, the timeline and the statistics ------------------------------
@@ -384,7 +386,7 @@ const client = new SimClient({
     if (restarted) t = timeline.t;
     else if (params.has('day')) t = (+params.get('day') - 1) * DAY;
     else if (params.has('year')) t = (+params.get('year') - 1) * YEAR;
-    else if (params.has('courses')) { const n = +params.get('courses'); t = n >= COURSE_COUNT ? summary.finishT : summary.courseDone[Math.max(0, n - 1)]; }
+    else if (params.has('courses')) { const n = coursesParam(); t = n >= COURSE_COUNT ? summary.finishT : summary.courseDone[Math.max(0, n - 1)]; }
     timeline.seek(t);
     if (params.has('play') && !restarted) timeline.setPlaying(true);
     $('tour').disabled = false;

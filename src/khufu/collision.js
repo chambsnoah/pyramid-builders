@@ -56,8 +56,11 @@ export class Collision {
     }
     let added = false;
     for (const { v, kind, stair } of list) {
-      if (kind !== 'solid' || !inside(v) || (stair && !(this.stairY > 0))) continue;
+      if (kind !== 'solid' || !inside(v)) continue;
+      // (the stair as far as it is built here: none before it is begun, and in its first layer
+      // only the rows laid so far)
       const lim = stair && this.stairTop && z >= this.stairTop.zFrom ? this.stairTop.y1 : this.stairY;
+      if (stair && !(lim > 0)) continue;
       const lo = floorY(v, z), hi = stair ? Math.min(ceilY(v, z), lim) : ceilY(v, z);
       if (hi > lo) { s.push({ y0: lo, y1: hi, walk: true }); added = true; }
     }

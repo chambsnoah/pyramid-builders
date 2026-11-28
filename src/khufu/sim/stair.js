@@ -334,7 +334,9 @@ export function stairCrewAt(W, t, out, pairs, stones) {
       // (slid off the east side of the top of the stack)
       const [pp, q, i] = stackOf(b), [sx, sz] = stackAt(pp, q), k = ns * STONE;
       hang(out, f0, f1, B.h, stones, k);
-      const e = smooth((a - 0.2) / 0.3), top = (STACK_H * Math.ceil((STACK - i) / 16)) / 4;
+      // (the height of the stack before this block is taken: the last stacks hold fewer)
+      const holds = Math.min(STACK, Math.ceil((NB - pp) / PAIRS) - q * STACK);
+      const e = smooth((a - 0.2) / 0.3), top = (STACK_H * Math.ceil((holds - i) / 16)) / 4;
       const x0 = sx + STACK_W / 2 - BLOCK_W / 2, y0 = top - STACK_H / 4 + B.h / 2;
       stones[k] = x0 + (stones[k] - x0) * e; stones[k + 2] = sz + (stones[k + 2] - sz) * e;
       stones[k + 1] = y0 + (stones[k + 1] - y0) * e + 0.15 * Math.sin(Math.PI * e);
