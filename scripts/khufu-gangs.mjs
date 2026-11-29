@@ -23,7 +23,9 @@
 //    people of two gangs in the same spot, people inside another gang's sled, people inside
 //    the stones already set (as drawn at that moment: not one still on its way, but the
 //    granite lining), and people standing in the air or in the ground; and stones lying on
-//    nothing (by their place in their pile).
+//    nothing (by their place in their pile), those for the next course too. Then, at 240 moments from the first course
+//    the zigzags serve to the top, nobody climbing a zigzag is inside the fill of a flight
+//    or a switchback landing as drawn (each built down to the face or the piece under it).
 // 6. Stones never jump: played second by second, every stone is matched one to one with one a
 //    second before (or a block just set), across a course's completion too, when the stones
 //    still lying beside its ramp openings go into the finished course; no stone is moved into
@@ -383,20 +385,20 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
     if (View.stonesView) { const v = View.stonesView(sim), o = new Float64Array(8); for (const e of Gangs.stoneEntries(v)) {
       // (not a stone on its way, nor an upper layer of a pile; a stone waiting beside a ramp
       // opening lies on its own, on the bed or the stone set under it)
-      if (!(e[0] === 2 || (e[0] === 0 && e[3] % Gangs.PILE_H === 0))) continue;
-      Gangs.stoneAt(v, e, t, o);
+      const sl = e[0] === 0 && (e[2] ? v.piles[e[1]].tSlots : v.piles[e[1]].gSlots), layer = sl ? sl[Gangs.PILE_SLOT * e[3] + 2] : e[3] % Gangs.PILE_H;
+      if (!(e[0] === 2 || (e[0] === 0 && layer === 0))) continue;
+      if (Gangs.stoneAt(v, e, t, o) > t) continue; // (still being levered onto the pile)
       const [x, y, z, , sy] = o, bottom = y - sy / 2, sp = support(x, z);
-      // (stones for the next course, delivered before it opens, lie on top of this one, which is
-      // still being laid: over a stone not yet set they are a course high in the air; counted
-      // apart)
-      const next = L && Math.abs(bottom - L.y0 - L.h) < 0.05;
+      // (stones for the next course, delivered before it opens, lie on top of this one where
+      // it is laid, else on its bed: counted apart)
+      const next = e[0] === 0 && v.piles[e[1]].ci !== sim.state.cur;
       n.lying++;
-      if (bottom > sp + 0.15) { if (next) n.nextAir++; else note('stoneAir', `a stone lying at a landing ${(bottom - sp).toFixed(2)} m in the air at day ${day} (${x.toFixed(1)}, ${z.toFixed(1)})`); }
+      if (bottom > sp + 0.15) note(next ? 'nextAir' : 'stoneAir', `a stone lying at a landing${next ? ', for the next course,' : ''} ${(bottom - sp).toFixed(2)} m in the air at day ${day} (${x.toFixed(1)}, ${z.toFixed(1)})`);
     } }
   }
   console.log(`  sleds in the air: ${n.sledAir}; stones lying at the landings: ${n.lying}, ${n.stoneAir} of them in the air (and ${n.nextAir} for the next course over a stone of this one not yet set)`);
   console.log(`  ${n.people} people placed at 60 moments: ${n.pairs} pairs of people of two gangs in one spot (${n.corner} at a switchback), ${n.sled} in another gang's sled, ${n.stone} in a stone already set, ${n.air} in the air, ${n.under} in the ground`);
-  for (const k of ['pairs', 'sled', 'stone', 'air', 'under', 'corner', 'sledAir', 'stoneAir']) if (eg[k]) console.log(`    e.g. ${eg[k]}`);
+  for (const k of ['pairs', 'sled', 'stone', 'air', 'under', 'corner', 'sledAir', 'stoneAir', 'nextAir']) if (eg[k]) console.log(`    e.g. ${eg[k]}`);
   // (the model lets gangs catch up and two may cross where a yard's aisle meets its avenue, or
   // reach a ramp head side by side: a few such moments remain. The spiral and the internal ramp
   // have a single lane for every gang, and at the foot of it the queue keeps a place one gang
@@ -410,6 +412,64 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
   check(n.air + n.under <= n.people * 1e-3, `people stand on the ground, the ramps and the stones (${n.air} in the air, ${n.under} in the ground: at most 0.1 %)`);
   check(n.sledAir <= 40, `sleds stand on the ground, the ramps and the stones (${n.sledAir} in the air, at most 40)`);
   check(n.lying > 100 && n.stoneAir === 0, `stones lying at the landings of the course being laid lie on its bed (${n.stoneAir} of ${n.lying} in the air)`);
+  check(n.nextAir === 0, `stones lying for the next course lie on this one where it is laid, else on its bed (${n.nextAir} in the air)`);
+}
+
+// On the zigzags: nobody inside a flight or a switchback landing, as drawn. (Each piece is
+// solid from its top down to the face or the piece under it, or to a head's height over a
+// ledge well below it: a person whose feet are more than 0.5 m under the top of a piece over
+// him, and his head above its underside, is inside it.)
+if (run.sim.ctx.theory.id === 'straight-zigzag') {
+  // the pieces as drawn: zigPieces() (or, before it, a ledge zw wide along each face's path)
+  const piecesOf = (sim) => {
+    const d = Gangs.rampsForDrawing(sim);
+    if (!d.zig) return [];
+    if (Array.isArray(d.zig[0]) && d.zig[0].length && d.zig[0][0].length === 12) return d.zig.flat();
+    const out = [], h = d.zw / 2;
+    for (const p of d.zig) for (let i = 0; i + 5 < p.length; i += 3) {
+      const a = [p[i], p[i + 1], p[i + 2]], b = [p[i + 3], p[i + 4], p[i + 5]], L = Math.hypot(b[0] - a[0], b[2] - a[2]);
+      if (L < 1e-6) continue;
+      let px = -(b[2] - a[2]) / L, pz = (b[0] - a[0]) / L;
+      if (px * (a[0] + b[0]) + pz * (a[2] + b[2]) < 0) { px = -px; pz = -pz; }
+      out.push([a[0] - px * h, a[1], a[2] - pz * h, b[0] - px * h, b[1], b[2] - pz * h, b[0] + px * h, b[1], b[2] + pz * h, a[0] + px * h, a[1], a[2] + pz * h]);
+    }
+    return out;
+  };
+  const topAt = Gangs.pieceTopAt || ((q, x, z) => {
+    const ex = q[3] - q[0], ez = q[5] - q[2], fx = q[9] - q[0], fz = q[11] - q[2], px = x - q[0], pz = z - q[2], det = ex * fz - ez * fx;
+    const a = (px * fz - pz * fx) / det, b = (ex * pz - ez * px) / det;
+    return a < 0 || a > 1 || b < 0 || b > 1 ? NaN : q[1] + a * (q[4] - q[1]) + b * (q[10] - q[1]);
+  });
+  const t0 = S0.courseDone[run.sim.ctx.theory.switchCi], buf = new Float32Array(SLED + 200 * FIG);
+  // (above the top, on the one zigzag left to the apex, the flights are a few metres long:
+  // counted apart, see the known limitations)
+  const topY = run.sim.ctx.theory.top ? run.sim.ctx.theory.top.y : Infinity;
+  let people = 0, inFill = 0, inTop = 0, eg = '', moments = 0;
+  for (let k = 0; k < 240; k++) {
+    const t = t0 + ((end - t0) * (k + 0.5)) / 240 + (k % 7) * 1800;
+    if (t >= end) break;
+    const sim = at.seekTo(t), surf = View.courseSurfaceOf(sim), Q = piecesOf(sim);
+    if (!Q.length) continue;
+    moments++;
+    for (const trip of gangTrips(sim)) {
+      if (trip.away) continue;
+      const tok = figures(trip, t, buf, 0, surf), m = crewSpec(trip.kind, trip.crew).n;
+      if (!(trip.narrow || []).some(([p, a, e]) => p === tok.pa && tok.s > a - 25 && tok.s < e + 25)) continue; // (not on a zigzag)
+      for (let j = 0; j < m; j++) {
+        const o = SLED + j * FIG, x = buf[o], y = buf[o + 1], z = buf[o + 2];
+        people++;
+        for (const q of Q) {
+          const top = topAt(q, x, z);
+          // (under a piece reaching out over the ledge with room to walk under it: not inside)
+          if (top > y + 0.5 && !(Gangs.zigFloorAt && Gangs.zigFloorAt(Q, x, top, z) > y + 1.8)) { if (y > topY) { inTop++; break; } inFill++; if (!eg) eg = `gang ${trip.g} man ${j} (${ACT_NAME[tok.act]}) ${(top - y).toFixed(2)} m inside the zigzag at day ${(t / DAY).toFixed(2)}, y ${y.toFixed(1)}`; break; }
+        }
+      }
+    }
+  }
+  console.log(`  on the zigzags, ${moments} moments: ${people} people climbing, ${inFill} inside a flight or a landing, and ${inTop} above ${topY.toFixed(0)} m${eg ? `; e.g. ${eg}` : ''}`);
+  // (a gang stepping in off the zigzag beside a switchback crosses the foot of the next flight:
+  // a few, see the known limitations)
+  check(people > 1000 && inFill <= 5, `nobody on a zigzag is inside a flight or a switchback landing below the top (${inFill} of ${people}, at most 5)`);
 }
 
 // ---- 6. stones never jump -------------------------------------------------------------

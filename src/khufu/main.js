@@ -164,6 +164,7 @@ function lockPointer() {
 const spotVec = (s) => new THREE.Vector3(...s.pos);
 function setWalk(on, spot) {
   if (on) {
+    if (pov) setPov(false);
     if (follow >= 0) setFollow(false);
     const s = spot || SPOTS[0];
     if (!walker.enabled) walker.enter(spotVec(s), s.yaw); else walker.teleport(spotVec(s), s.yaw);
@@ -196,7 +197,78 @@ function setFollow(on) {
   if (follow >= 0) bubble.sledAt(follow, followAt);
   $('follow').classList.toggle('on', follow >= 0);
 }
-$('follow').onclick = () => setFollow(follow < 0);
+$('follow').onclick = () => { if (pov) setPov(false); setFollow(follow < 0); };
+
+// through a worker's eyes: the camera at the eyes of one man of the gang nearest the middle
+// of the view (the first man on its ropes), looking the way he faces, while the timeline plays
+// at 1 min/s; dragging looks round, and the view eases back ahead. His own figure is not drawn.
+// Esc, E or the button hands back the camera behind him, and the speed as it was.
+const EYE = 1.6, POV_SPEED = 1; // m above his feet; SPEEDS index of 1 min/s
+let pov = null; // { g, j, yaw, look: [yaw, pitch] offsets, speed, playing }
+const povAt = new THREE.Vector3();
+function setPov(on) {
+  if (on && !pov) {
+    if (walker.enabled) setWalk(false);
+    if (follow >= 0) setFollow(false);
+    const g = bubble.nearestGang(orbit.target);
+    if (g < 0 || !timeline.ready) return;
+    zoomTo = null;
+    pov = { g, j: frontMan(g), yaw: null, look: [0, 0], speed: timeline.speedIdx, playing: timeline.playing };
+    bubble.hideMan = [g, pov.j];
+    orbit.enabled = false;
+    camera.near = 0.1; camera.updateProjectionMatrix();
+    timeline.setSpeed(POV_SPEED); timeline.setPlaying(true);
+  } else if (!on && pov) {
+    const yaw = pov.yaw ?? 0;
+    timeline.setSpeed(pov.speed); timeline.setPlaying(pov.playing);
+    pov = null; bubble.hideMan = null;
+    camera.near = 0.5; camera.updateProjectionMatrix();
+    // (back to the orbit view, a little behind and above where he stands)
+    orbit.target.copy(povAt);
+    camera.position.copy(povAt).add(new THREE.Vector3(-Math.sin(yaw) * 14, 8, -Math.cos(yaw) * 14));
+    orbit.enabled = true;
+  }
+  $('eyes').classList.toggle('on', !!pov);
+}
+$('eyes').onclick = () => setPov(!pov);
+// the man of gang g farthest ahead of its sled (nothing but the way ahead in front of him)
+function frontMan(g) {
+  const o = bubble.bufs[g];
+  if (!o) return 0;
+  const fx = Math.sin(o[3]), fz = Math.cos(o[3]);
+  let best = 0, bd = -Infinity;
+  for (let j = 0, f = SLED; f + FIG <= o.length; j++, f += FIG) { const d = (o[f] - o[0]) * fx + (o[f + 2] - o[2]) * fz; if (d > bd) { bd = d; best = j; } }
+  return best;
+}
+// the camera at his eyes, each frame (after the bubble has placed him)
+function povStep(dt) {
+  if (bubble.trips[pov.g]?.away) { // (a levy gang going home: the nearest working gang's man)
+    const g = bubble.nearestGang(povAt);
+    if (g < 0) { setPov(false); return; }
+    pov.g = g; pov.j = frontMan(g); bubble.hideMan = [g, pov.j];
+  }
+  const o = bubble.bufs[pov.g];
+  if (!o) return;
+  const f = SLED + pov.j * FIG;
+  povAt.set(o[f], o[f + 1], o[f + 2]);
+  // (his heading, eased: a man's yaw turns sharply at a switchback or as he steps aside)
+  const yaw = o[f + 3];
+  if (pov.yaw === null) pov.yaw = yaw;
+  let d = (yaw - pov.yaw) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI;
+  pov.yaw += d * Math.min(1, dt * 3);
+  if (!povDrag) { pov.look[0] *= Math.max(0, 1 - dt * 0.8); pov.look[1] *= Math.max(0, 1 - dt * 0.8); }
+  const a = pov.yaw + pov.look[0], p = -0.12 + pov.look[1];
+  camera.position.set(povAt.x, povAt.y + EYE, povAt.z);
+  camera.lookAt(povAt.x + Math.sin(a) * Math.cos(p), povAt.y + EYE + Math.sin(p), povAt.z + Math.cos(a) * Math.cos(p));
+}
+let povDrag = null;
+renderer.domElement.addEventListener('pointerdown', (e) => { if (pov) povDrag = [e.clientX, e.clientY]; });
+window.addEventListener('pointerup', () => { povDrag = null; });
+window.addEventListener('pointermove', (e) => {
+  if (!pov || !povDrag) return;
+  pov.look[0] -= (e.clientX - povDrag[0]) * 0.005; pov.look[1] = Math.max(-1.2, Math.min(1.2, pov.look[1] - (e.clientY - povDrag[1]) * 0.005));
+  povDrag = [e.clientX, e.clientY];
+});
 
 // Zoom buttons: the camera moves along its line to what it looks at, by ZOOM a press, eased
 // over ZOOM_MS in the frame loop (presses during a move add to where it is going).
@@ -300,7 +372,9 @@ window.addEventListener('keydown', (e) => {
   }
   if (e.code === 'KeyX') setXray(!xray);
   if (e.code === 'KeyF') setWalk(!walker.enabled);
-  if (e.code === 'KeyG' && !walker.enabled) setFollow(follow < 0);
+  if (e.code === 'KeyG' && !walker.enabled) { if (pov) setPov(false); setFollow(follow < 0); }
+  if (e.code === 'KeyE' && !walker.enabled) setPov(!pov);
+  if (e.code === 'Escape' && pov) setPov(false);
   // (with Ctrl or Cmd these are the browser's own page zoom)
   const plain = !e.ctrlKey && !e.metaKey;
   if (plain && (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd')) { zoom(ZOOM); e.preventDefault(); }
@@ -398,6 +472,7 @@ const client = new SimClient({
     setCourses(Math.min(view.built, COURSE_COUNT), view.done);
     working.update(view.course);
     working.setStones(view.stones);
+    bubble.setStones(view.stones); // (the crews setting them)
     bubble.setCourse(working.layout, view.course); // (gangs walk on the stones as drawn)
     monument.setHoles(working.layout?.y0, view.course && working.layout?.ci === view.course.ci ? working.layout.trench : null); // (an internal ramp's trench)
     applyReveal();
@@ -427,6 +502,7 @@ const tour = new KhufuTour({
   onEnd: () => endTour(),
 });
 function startTour(opts) {
+  if (pov) setPov(false);
   if (walker.enabled) setWalk(false);
   if (follow >= 0) setFollow(false);
   zoomTo = null;
@@ -552,7 +628,7 @@ window.__khufu = {
     timeline.setPlaying(was);
     return { speed, steps, replies, worst, jumps, gangsInDetail: bubble.inside.size, inDetail: [...bubble.inside], workers: bubble.info.workers, t: timeline.t };
   },
-  setXray, setWalk, setCourses, sceneTriangles, syncBench, SPOTS, ELEMENTS, COURSES, SLED, FIG,
+  setXray, setWalk, setPov, get pov() { return pov; }, setCourses, sceneTriangles, syncBench, SPOTS, ELEMENTS, COURSES, SLED, FIG,
   get tour() { return tour; }, startTour, endTour,
   hold: false, // true: the frame loop stops drawing (a test drives the frames)
   view: (x, y, z, tx, ty, tz) => { camera.position.set(x, y, z); orbit.target.set(tx, ty, tz); orbit.update(); },
@@ -587,7 +663,8 @@ function frame() {
     camera.position.add(d); orbit.target.add(d); followAt.copy(followNow);
   }
   zoomStep();
-  if (walker.enabled) walker.update(dt); else if (!tour.active) {
+  if (pov && timeline.ready) povStep(dt);
+  else if (walker.enabled) walker.update(dt); else if (!tour.active) {
     orbit.update();
     // zooming toward the mouse can carry the pivot below the plateau; keep it on the ground
     if (orbit.target.y < 0 && !xray) { camera.position.y -= orbit.target.y; orbit.target.y = 0; }

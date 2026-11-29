@@ -57,21 +57,68 @@ export const KN = 6; // numbers per knot: t, act, path a, s a, path b, s b
 
 // ---- ramps as drawn ---------------------------------------------------------------------
 const zigCache = new Map();
-// The zigzag up one face as [u, y] corners (u along the face from its middle), from the top
-// of the straight ramps to the apex. The same for every face and every course.
-function zigCorners(sw, grade) {
-  const key = `${sw}:${grade}`;
+// how far a gang on the zigzag reaches either side of the middle of its ledge (its two ranks
+// on their ropes), and how far a switchback's landing keeps from the arris
+const ZIG_GANG = 2, ZIG_EDGE = 0.5, ZIG_ARC = 8;
+// The zigzag up one face, the same for every face and every course, from the top of the
+// straight ramps to the apex: flights along the face, each climbing at the zigzag's grade, and
+// at each switchback a flat landing two ledges wide where the gang turns about.
+// Each flight hugs the face where it leaves a switchback (its inner side on the face) and
+// moves out by D as it climbs, to come in beside the next flight at the switchback above:
+// there the two lie side by side, the higher one against the face. So the flight above never
+// stands over the ledge of the one below where gangs walk (except near the apex: see D). Each
+// switchback's landing stays inside its face (clear of the arris), so the flights shorten as
+// the face narrows, and no ledge reaches round a corner.
+// Coordinates along the face: u from its middle, o how far the ledge's inner side stands out
+// from the face at that height (its middle is then halfWidthAt(y) + zw/2 + o out), and y.
+//   pts: [u, o, y, corner] per point (corner: the middle of a switchback's turn);
+//   flights: [u0, o0, y0, u1, o1, y1]; landings: [u, dir, y, D] (the flight below ends at u,
+//   on the outer side; dir: the way it was going)
+function zigPlan(sw, grade, zw) {
+  const key = `${sw}:${grade}:${zw}`;
   if (zigCache.has(key)) return zigCache.get(key);
-  const pts = [[0, sw]];
-  let u = 0, y = sw, dir = 1;
+  const c = zw / 2 + ZIG_GANG; // (a gang on one ledge keeps clear of the other's side)
+  const pts = [[0, 0, sw, 0]], flights = [], landings = [];
+  let u = 0, y = sw, dir = 1, Fprev = Infinity;
   while (y < HEIGHT - 1e-6) {
-    const A = Math.max(2, 0.8 * halfWidthAt(y)); // flights over most of the face, at least 4 m
-    const du = Math.abs(dir * A - u);
-    if (y + du * grade >= HEIGHT) { u += dir * (HEIGHT - y) / grade; y = HEIGHT; pts.push([u, y]); break; }
-    u = dir * A; y += du * grade; pts.push([u, y]); dir = -dir;
+    // D, how far the flight moves out: at least c, for the flight below at the switchback it
+    // leaves from (there the two are level); at most what the climb of the two flights before
+    // it leaves beside the one below at its far end. High up the flights are too short for
+    // both: then the flight stands over the outer side of the ledge below at its far end, high
+    // enough above it there to walk under (zigFloorAt).
+    let D = zw, A = 0, y1 = y, hi = 0;
+    for (let it = 0; it < 40; it++) {
+      A = Math.max(1, halfWidthAt(y1) - D / 2 - zw / 2 - ZIG_EDGE);
+      y1 = y + Math.abs(dir * A - u) * grade;
+      hi = (Math.min(Fprev, 1e3) + (y1 - y)) / TAN - c;
+      D = Math.max(c, Math.min(zw, hi));
+    }
+    // how the flight moves out along it: evenly where that keeps it clear of the one below all
+    // the way; otherwise it keeps against the face until it is high enough above the ledge
+    // below to walk under, and moves out over its middle (the same at the far end, mirrored)
+    const pa = hi >= D ? 0 : Math.min(0.45, (ZIG_HEAD + 1) / Math.max(1e-6, 2 * (y1 - y)));
+    if (y1 >= HEIGHT - 1e-6) {
+      const u1 = u + (dir * (HEIGHT - y)) / grade;
+      flights.push([u, 0, y, u1, 0, HEIGHT]); pts.push([u1, 0, HEIGHT, 0]);
+      break;
+    }
+    const u1 = dir * A, at = (p, o) => [u + (u1 - u) * p, o, y + (y1 - y) * p];
+    if (pa > 0) {
+      const a = at(pa, 0), b = at(1 - pa, D);
+      flights.push([u, 0, y, ...a], [...a, ...b], [...b, u1, D, y1]);
+      pts.push([...a, 0], [...b, 0]);
+    } else flights.push([u, 0, y, u1, D, y1]);
+    landings.push([u1, dir, y1, D]);
+    // the turn: half a circle D across, from the outer side back in against the face
+    for (let k = 0; k <= ZIG_ARC; k++) {
+      const a = (Math.PI * k) / ZIG_ARC;
+      pts.push([u1 + dir * (D / 2) * Math.sin(a), (D / 2) * (1 + Math.cos(a)), y1, k === ZIG_ARC / 2 ? 1 : 0]);
+    }
+    Fprev = y1 - y; u = u1; y = y1; dir = -dir;
   }
-  zigCache.set(key, pts);
-  return pts;
+  const plan = { pts, flights, landings };
+  zigCache.set(key, plan);
+  return plan;
 }
 
 // The ramps standing at the model's current time (what the page draws, and what gangs walk on).
@@ -95,7 +142,10 @@ export function rampScene(sim) {
   const hr = halfWidthAt(Y);
   const F = Math.max(hr + (R.straight.grade > 0 ? Y / R.straight.grade : 0), HALF + 3);
   const zw = R.zigzag.width;
-  const plat = Math.min(zw / 2, (F - hr) / 2); // a flat landing at the top of each straight ramp
+  // a flat landing at the top of each straight ramp; once they stop at the zigzags, as deep as
+  // a zigzag ledge is wide, so the first flight starts on it, not over the ramp's slope
+  const zig = !th.ledge && Number.isFinite(sw) && R.zigzag.grade > 0;
+  const plat = Math.min(zig && Y >= sw - 1e-6 ? zw : zw / 2, (F - hr) / 2);
   // top of the finished courses, as the gangs walk on it. Once the capstone is set the build
   // is done, but the capstone gang is still on the top and walks home down the same ramps:
   // the ground its trip is built on (this, and the straight ramps in terrainY) stays as it
@@ -104,34 +154,82 @@ export function rampScene(sim) {
   const built = COURSES[S.cur].y0;
   return {
     key: `${look}:${Y.toFixed(2)}:${S.cur}:${S.done ? 1 : 0}`, look, done: S.done, top, sw, Y, hr, F, plat, built, w: R.straight.width,
-    zw, zgrade: R.zigzag.grade, zig: !th.ledge && Number.isFinite(sw) && R.zigzag.grade > 0 ? zigCorners(sw, R.zigzag.grade) : null, // (a flat zigzag would never reach the top)
+    zw, zgrade: R.zigzag.grade, zig: !th.ledge && Number.isFinite(sw) && R.zigzag.grade > 0 ? zigPlan(sw, R.zigzag.grade, zw) : null, // (a flat zigzag would never reach the top)
   };
 }
 
-// point of the zigzag of face f at (u, y): the ledge runs just outside the face
-function zigXYZ(R, f, u, y, out, o) {
-  const [n, t] = FACES[f], r = halfWidthAt(y) + R.zw / 2;
-  out[o] = n[0] * r + t[0] * u; out[o + 1] = y; out[o + 2] = n[1] * r + t[1] * u;
+// point of the zigzag of face f at (u, o, y): the middle of the ledge
+function zigXYZ(R, f, u, o, y, out, i) {
+  const [n, t] = FACES[f], r = halfWidthAt(y) + R.zw / 2 + o;
+  out[i] = n[0] * r + t[0] * u; out[i + 1] = y; out[i + 2] = n[1] * r + t[1] * u;
 }
-// The zigzag of face f from its start up to height y: Float32Array of xyz, and how many
-// switchbacks it passes on the way.
+// The zigzag of face f from its start up to height y: Float32Array of xyz, how many
+// switchbacks it passes on the way, and the index of the point at the middle of each.
 export function zigPrefix(R, f, y) {
-  const Z = R.zig, pts = [];
-  pts.push(Z[0]);
-  let turns = 0;
+  const Z = R.zig.pts, pts = [Z[0]], cornerIdx = [];
   for (let i = 1; i < Z.length; i++) {
-    if (Z[i][1] >= y - 1e-9) {
-      const a = Z[i - 1], b = Z[i], k = (y - a[1]) / Math.max(1e-9, b[1] - a[1]);
-      pts.push([a[0] + (b[0] - a[0]) * k, y]);
+    if (Z[i][2] >= y - 1e-9 && Z[i][2] > Z[i - 1][2]) {
+      const a = Z[i - 1], b = Z[i], k = (y - a[2]) / Math.max(1e-9, b[2] - a[2]);
+      pts.push([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, y, 0]);
       break;
     }
-    pts.push(Z[i]); turns++;
+    if (Z[i][2] > y + 1e-9) break; // (a turn above y)
+    pts.push(Z[i]);
+    if (Z[i][3]) cornerIdx.push(pts.length - 1);
   }
+  // (a prefix ending inside a turn: the turn is not passed)
+  if (cornerIdx.length && pts[pts.length - 1][3] === 0 && pts.length - 1 - cornerIdx[cornerIdx.length - 1] < ZIG_ARC / 2) cornerIdx.pop();
   const out = new Float32Array(pts.length * 3);
-  pts.forEach(([u, yy], i) => zigXYZ(R, f, u, yy, out, i * 3));
-  return { pts: out, turns };
+  pts.forEach(([u, o, yy], i) => zigXYZ(R, f, u, o, yy, out, i * 3));
+  return { pts: out, turns: cornerIdx.length, cornerIdx };
+}
+// The zigzag of face f up to height y as solid pieces, for drawing it and for checks: each
+// the top of a flight or of a switchback's landing, as four corners [inner start, inner end,
+// outer end, outer start] (xyz, 12 numbers; a parallelogram, flat or sloping), built down to
+// the face or to the piece below it.
+export function zigPieces(R, f, y) {
+  const { flights, landings } = R.zig, zw = R.zw, [n, t] = FACES[f], out = [], B = R.built ?? Infinity;
+  // (above the bed of the course being laid, the ledge keeps out of it: its inner side stays at
+  // that course's edge until it is done)
+  const P = (u, o, yy, q) => { const r = halfWidthAt(Math.min(yy, B)) + o + q; return [n[0] * r + t[0] * u, yy, n[1] * r + t[1] * u]; };
+  const quad = (a0, a1, w) => [...P(...a0, 0), ...P(...a1, 0), ...P(...a1, w), ...P(...a0, w)];
+  const lerp = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+  for (const [u0, o0, y0, u1, o1, y1] of flights) {
+    if (y0 >= y - 1e-6) break;
+    const a = [u0, o0, y0], b = lerp(a, [u1, o1, y1], Math.min(1, (y - y0) / (y1 - y0)));
+    if (a[2] < B && b[2] > B) { const m = lerp(a, b, (B - a[2]) / (b[2] - a[2])); out.push(quad(a, m, zw), quad(m, b, zw)); }
+    else out.push(quad(a, b, zw));
+  }
+  for (const [u, dir, yy, D] of landings) {
+    if (yy > y + 1e-6) break;
+    // (from where the flights end to past the turn, and across both ledges)
+    out.push(quad([u, 0, yy], [u + dir * (D / 2 + zw / 2), 0, yy], D + zw));
+  }
+  return out;
 }
 
+// the height of the top of zigzag piece q (zigPieces) over (x, z), or NaN if it is not over it
+export function pieceTopAt(q, x, z) {
+  const ex = q[3] - q[0], ez = q[5] - q[2], fx = q[9] - q[0], fz = q[11] - q[2], px = x - q[0], pz = z - q[2];
+  const det = ex * fz - ez * fx;
+  if (Math.abs(det) < 1e-9) return NaN;
+  const a = (px * fz - pz * fx) / det, b = (ex * pz - ez * px) / det;
+  if (a < -1e-6 || a > 1 + 1e-6 || b < -1e-6 || b > 1 + 1e-6) return NaN;
+  return q[1] + a * (q[4] - q[1]) + b * (q[10] - q[1]);
+}
+
+// What the side of a zigzag piece at o = [x, y, z] comes down to: the face, or the top of a
+// piece under it (all: every piece, zigPieces); but over a ledge more than ZIG_HEAD + 1 m
+// below, it stops ZIG_HEAD above it (room to walk under, where a short flight high up reaches
+// out over the one below).
+export const ZIG_HEAD = 2.6;
+export function zigFloorAt(all, x, y, z) {
+  const face = TAN * (HALF - Math.max(Math.abs(x), Math.abs(z)));
+  let f = face;
+  for (const q of all) { const top = pieceTopAt(q, x, z); if (top < y - 0.05 && top > f) f = top; }
+  if (f > face && y - f > ZIG_HEAD + 1) f += ZIG_HEAD;
+  return Math.min(f, y - 0.05);
+}
 // Height of the straight ramp of face f at (x, z) (−Infinity where there is none): rising
 // from its foot to the landing at its head, 1:1 side slopes, and a 1:1 drop off the head
 // onto the course below the one it serves.
@@ -317,6 +415,12 @@ function wayOut(sim, R, plan, c, route, src, y, end, via = null) {
     if (zp.cornerIdx) for (const k of zp.cornerIdx) corners.push(base + k);
     else for (let k = 1; k <= zp.turns; k++) corners.push(base + k); // every zigzag point is a switchback
     iHead = B.n - 1;
+    // off the zigzag, straight in onto the course first (along the ledge, it is already being
+    // raised for the next course)
+    if (!th.ledge) {
+      const [n, tt] = FACES[f], e = zp.pts.length - 3, u = zp.pts[e] * tt[0] + zp.pts[e + 2] * tt[1], r = halfWidthAt(bed) - 1;
+      B.to(n[0] * r + tt[0] * u, n[1] * r + tt[1] * u, bed);
+    }
   } else {
     B.to(rt.head[0], rt.head[1]);
     iSwitch = iHead = B.n - 1;
@@ -684,7 +788,9 @@ function berthOffset(line, k, kind, crew, load, bed) {
   // how far the gang can stand to the left (hi) and to the right (−lo) and stay on the course
   let lo = -Infinity, hi = Infinity;
   for (let a = 0; a < 2; a++) {
-    if (Math.abs(nl[a]) < 1e-6) continue;
+    // (only across the way in: coming in a little askew, moving over hardly brings the gang
+    // in from the edge it is coming in over)
+    if (Math.abs(nl[a]) < 0.5) continue;
     const u = (A - at[a]) / nl[a], v = (-A - at[a]) / nl[a];
     lo = Math.max(lo, Math.min(u, v)); hi = Math.min(hi, Math.max(u, v));
   }
@@ -819,7 +925,7 @@ export function gangTrips(sim) {
 export function rampsForDrawing(sim, R = rampScene(sim)) {
   const th = sim.ctx.theory, top = th.top;
   const upTo = (id) => (top && id !== top.route ? Math.min(R.top, top.y) : R.top);
-  const zig = R.zig && R.top > R.sw ? FACES.map((_, f) => zigPrefix(R, f, upTo(f)).pts) : null;
+  const zig = R.zig && R.top > R.sw ? FACES.map((_, f) => zigPieces(R, f, upTo(f))) : null;
   // a theory's own fixed paths, for every route of the highest course in use that has one,
   // and those that stopped at the top
   let ledges = null;
@@ -1062,22 +1168,88 @@ export function stockSpot(plan, s) {
   const x = Math.min(sec.x1 - plan.cell / 2, Math.max(sec.x0 + plan.cell / 2, lx + fx * k)), z = Math.min(sec.z1 - plan.cell / 2, Math.max(sec.z0 + plan.cell / 2, lz + fz * k));
   return [x, z, fx, fz];
 }
+// place q of a pile's places (kind 0 Giza, 1 casing): rows away from the landing, PILE_W
+// across, the Giza stones to the left of the way in and the casing to the right. Where the way
+// in runs along the edge of the course (a landing along it from the ramp head), one side is
+// over the edge: that kind goes on the other side too, beyond the first.
+function pilePlace(P, kind, q, pitch) {
+  let side = kind === 0 ? -1 : 1, beyond = 0;
+  const m = Math.hypot(P.x, P.z) || 1;
+  if ((-P.fz * side * -P.x + P.fx * side * -P.z) / m < -0.3) { side = -side; beyond = PILE_W; }
+  const a = side * (0.5 + beyond + (q % PILE_W)) * pitch, b = (1 + Math.floor(q / PILE_W)) * pitch;
+  return [P.x + P.fx * b - P.fz * a, P.z + P.fz * b + P.fx * a];
+}
 // where stone number `rank` of a pile (kind 0 Giza, 1 casing) rests: [x, y, z]. The piles
 // grow in rows away from the landing, PILE_W stones across on each side of its line, leaving
 // out any place off the bed of the course (near the top the courses are small). (The places
 // are worked out once per pile, kept on it.)
-function pileSlot(P, kind, rank, out) {
+// A pile of the next course while the one below is still being laid (P.gSlots / P.tSlots, from
+// pileSlots) lies where that course's stones were in place.
+function pileSlot(P, kind, rank, out, t = Infinity) {
+  const need = Math.floor(rank / PILE_H), sl = kind ? P.tSlots : P.gSlots;
+  if (sl && PILE_SLOT * rank + 3 < sl.length) {
+    const o = PILE_SLOT * rank, lift = kind ? P.tLift : P.gLift;
+    // (a column begun on the bed below: lifted as the stones of that course go in under it)
+    const low = sl[o + 3] ? P.hb * (1 - (lift ? smooth((t - P.t - lift[2 * rank]) / lift[2 * rank + 1]) : 1)) : 0;
+    out[0] = sl[o]; out[2] = sl[o + 1]; out[1] = P.y + P.sh / 2 + sl[o + 2] * P.h - low;
+    return out;
+  }
   const cache = P._slots || Object.defineProperty(P, '_slots', { value: [{ q: 0, xz: [] }, { q: 0, xz: [] }] })._slots;
-  const list = cache[kind], need = Math.floor(rank / PILE_H), pitch = P.cell * 1.05, lim = P.hw - P.sw / 2 - 0.05;
+  const list = cache[kind], pitch = P.cell * 1.05, lim = P.hw - P.sw / 2 - 0.05;
   while (list.xz.length <= 2 * need && list.q < 1e5) {
-    const q = list.q++;
-    const a = (kind === 0 ? -1 : 1) * (0.5 + (q % PILE_W)) * pitch, b = (1 + Math.floor(q / PILE_W)) * pitch;
-    const x = P.x + P.fx * b - P.fz * a, z = P.z + P.fz * b + P.fx * a;
+    const [x, z] = pilePlace(P, kind, list.q++, pitch);
     if (Math.max(Math.abs(x), Math.abs(z)) <= lim && !inOpening(P, x, z, P.sw / 2)) list.xz.push(x, z);
   }
   out[0] = list.xz[2 * need] ?? P.x; out[2] = list.xz[2 * need + 1] ?? P.z;
   out[1] = P.y + P.sh / 2 + (rank % PILE_H) * P.h;
   return out;
+}
+// Where each stone of a pile of the next course lies while the course below is still being
+// laid: [x, z, layer, low] per stone, from the bottom of the pile up (PILE_SLOT numbers). The
+// places are the ones pileSlot fills, in the same order, but a column is begun only where
+// ok(b, x, z) holds: the stones of the course below were in place there when its first stone
+// came (by record b = B[rank]). With no such place free, the stone goes on the lowest such
+// column under PILE_MAX high; failing that, a column is begun on the bed of the course below
+// (low 1), and lifted onto its stones as they are levered in under it (see stonesView).
+export const PILE_SLOT = 4, PILE_MAX = 4;
+export function pileSlots(P, kind, B, ok) {
+  const pitch = P.cell * 1.05, lim = P.hw - P.sw / 2 - 0.05, cand = [], out = new Float32Array(PILE_SLOT * B.length);
+  const taken = new Uint8Array(4096), cols = []; // [place, height, low]
+  let q = 0, open = -1, free = 0;
+  const more = () => {
+    while (q < 4096) {
+      const [x, z] = pilePlace(P, kind, q++, pitch);
+      if (Math.max(Math.abs(x), Math.abs(z)) <= lim && !inOpening(P, x, z, P.sw / 2)) { cand.push(x, z); return true; }
+    }
+    return false;
+  };
+  const begin = (r, low) => {
+    for (let k = free; ; k++) {
+      if (2 * k >= cand.length && !more()) return -1;
+      if (taken[k]) { if (k === free) free++; continue; }
+      if (low || ok(B[r], cand[2 * k], cand[2 * k + 1])) { taken[k] = 1; cols.push([k, 0, low]); return cols.length - 1; }
+    }
+  };
+  for (let r = 0; r < B.length; r++) {
+    let c = open >= 0 && cols[open][1] < PILE_H ? open : begin(r, 0);
+    if (c < 0) {
+      let best = -1;
+      for (let j = 0; j < cols.length; j++) if (!cols[j][2] && cols[j][1] < PILE_MAX && ok(B[r], cand[2 * cols[j][0]], cand[2 * cols[j][0] + 1]) && (best < 0 || cols[j][1] < cols[best][1])) best = j;
+      c = best >= 0 ? best : begin(r, 1);
+    }
+    if (c < 0) c = open >= 0 ? open : 0; // (no place left at all: on the last column)
+    if (!cols[c]) { out[PILE_SLOT * r] = P.x; out[PILE_SLOT * r + 1] = P.z; continue; }
+    if (cols[c][1] === 0) open = c;
+    const k = cols[c][0], o = PILE_SLOT * r;
+    out[o] = cand[2 * k]; out[o + 1] = cand[2 * k + 1]; out[o + 2] = cols[c][1]++; out[o + 3] = cols[c][2];
+  }
+  return out;
+}
+// is the cell under (x, z) of the course being laid (courseSurface) in place?
+export function setAt(S, x, z) {
+  if (!S) return true;
+  const i = Math.floor((x + S.hw) / S.cell), k = Math.floor((z + S.hw) / S.cell);
+  return i >= 0 && k >= 0 && i < S.n && k < S.n && S.set[k * S.n + i] === 1;
 }
 // does a stone r m either side of (x, z) lie over a cell of the pile's course left open where
 // a ramp arrives (rampOpening)? (The piles grow round them: the way onto the course stays clear.)
@@ -1093,10 +1265,13 @@ const SA = [0, 0, 0];
 // where a pile stone delivered at td, resting at `rank`, is at time t (levered from the spot);
 // returns the time it comes to rest
 function pileAt(P, kind, rank, td, t, out) {
-  pileSlot(P, kind, rank, SA);
+  pileSlot(P, kind, rank, SA, t);
   const d = Math.hypot(SA[0] - P.x, SA[2] - P.z), T = Math.max(1, d / PILE_V), k = smooth((t - td) / T);
-  out[0] = P.x + (SA[0] - P.x) * k; out[1] = P.y + P.sh / 2 + (SA[1] - P.y - P.sh / 2) * k; out[2] = P.z + (SA[2] - P.z) * k;
-  return td + T;
+  const sy = P.sy ?? P.y + P.sh / 2; // (the spot: on the bed below, for the next course, where that is not laid yet)
+  out[0] = P.x + (SA[0] - P.x) * k; out[1] = sy + (SA[1] - sy) * k; out[2] = P.z + (SA[2] - P.z) * k;
+  // (still until the next view, or until a lift under way ends)
+  const lift = kind ? P.tLift : P.gLift, l = lift && 2 * rank + 1 < lift.length ? P.t + lift[2 * rank] + lift[2 * rank + 1] : -Infinity;
+  return Math.max(td + T, Number.isFinite(l) ? l : -Infinity);
 }
 // Every stone lying at a landing or being moved, as entries of a view (stonesView()): pile
 // stones [0, pile, kind, rank, delivered] and stones being moved [1, work].
@@ -1129,7 +1304,7 @@ export function stoneAt(v, e, t, out) {
     still = -Infinity;
   } else {
     const W = v.work[e[1]], P = v.piles[W.pile];
-    pileAt(P, W.kind, W.rank, W.td, W.t0, CS);
+    if (W.sx !== undefined) { CS[0] = W.sx; CS[1] = W.sy; CS[2] = W.sz; } else pileAt(P, W.kind, W.rank, W.td, W.t0, CS); // (sx: off a pile of the next course's stones, stonesView)
     const k = smooth((t - W.t0) / Math.max(1e-6, W.move)), y = W.y ?? P.y + P.sh / 2;
     out[0] = CS[0] + (W.x - CS[0]) * k; out[1] = CS[1] + (y - CS[1]) * k; out[2] = CS[2] + (W.z - CS[2]) * k;
     out[3] = out[5] = P.sw; out[4] = P.sh; out[6] = t >= W.t0 + W.move ? (W.held ? 0 : 2) : 1; out[7] = W.kind;
@@ -1142,6 +1317,46 @@ export function stoneAt(v, e, t, out) {
 export function stonesAt(v, t, fn) {
   const o = [0, 0, 0, 0, 0, 0, 0, 0];
   for (const e of stoneEntries(v)) { stoneAt(v, e, t, o); fn(o[0], o[1], o[2], o[3], o[4], o[5], o[6], o[7]); }
+}
+
+// ---- the crews setting the stones --------------------------------------------------------
+// Each stone a crew is moving from its landing to its place, or fitting there (the work entries
+// of stonesView), with the crew doing it: moving it, two men behind it on levers and one at
+// each side pushing; fitting it, two levering it into its joint, one kneeling to dress its
+// bed and one standing by. The model has the crews (P.set.crewsPerSector a sector) but not
+// their men: these are for the picture.
+//   out: SETTER numbers per man [x, y, z, yaw, pose (POSE), distance walked, speed];
+//   stones: [x, y, z, half width] per crew, for the levers; surf: courseSurface (where the men
+//   stand: on the stones set, else on the bed). Returns the number of crews.
+export const SETTERS = 4, SETTER = 7;
+export function settersAt(v, t, out, stones, surf, max = Infinity) {
+  if (!v) return 0;
+  const o = [0, 0, 0, 0, 0, 0, 0, 0];
+  let n = 0;
+  v.work.forEach((W, wi) => {
+    if (W.held || n >= max || t < W.t0) return;
+    const P = v.piles[W.pile];
+    stoneAt(v, [1, wi], t, o); // (and CS: where it started from)
+    const moving = t < W.t0 + W.move;
+    let dx = W.x - CS[0], dz = W.z - CS[2], d = Math.hypot(dx, dz);
+    if (d < 0.1) { dx = P.fx; dz = P.fz; d = 1; }
+    dx /= d; dz /= d;
+    const lx = -dz, lz = dx, h = o[3] / 2, bottom = o[1] - o[4] / 2;
+    const yawF = Math.atan2(dx, dz), spd = moving ? d / Math.max(1e-6, W.move) : 0, walked = moving ? d * smooth((t - W.t0) / W.move) : 0;
+    const men = moving
+      ? [[-(h + 0.6), 0.45, POSE.LEVER, yawF], [-(h + 0.6), -0.45, POSE.LEVER, yawF], [-0.2, h + 0.5, POSE.PUSH, yawF], [-0.2, -(h + 0.5), POSE.PUSH, yawF]]
+      : [[-(h + 0.6), 0.4, POSE.LEVER, yawF], [0, -(h + 0.6), POSE.LEVER, Math.atan2(lx, lz)], [0.1, h + 0.55, POSE.KNEEL, Math.atan2(-lx, -lz)], [h + 0.7, 0.3, POSE.REST, yawF + Math.PI]];
+    for (let j = 0; j < SETTERS; j++) {
+      const [a, b, pose, yaw] = men[j], f = (n * SETTERS + j) * SETTER;
+      const x = o[0] + dx * a + lx * b, z = o[2] + dz * a + lz * b;
+      const inC = surf && Math.max(Math.abs(x), Math.abs(z)) < surf.hw;
+      out[f] = x; out[f + 1] = inC ? surf.y0 + (setAt(surf, x, z) ? surf.h : 0) : bottom; out[f + 2] = z;
+      out[f + 3] = yaw; out[f + 4] = pose; out[f + 5] = walked; out[f + 6] = spd;
+    }
+    stones[4 * n] = o[0]; stones[4 * n + 1] = bottom; stones[4 * n + 2] = o[2]; stones[4 * n + 3] = h;
+    n++;
+  });
+  return n;
 }
 
 // ---- the course being laid, as people walk on it ---------------------------------------
@@ -1167,7 +1382,7 @@ export function courseSurface(L, course) {
     const i = Math.floor((H[b] + L.hw) / L.cell), k = Math.floor((H[b + 1] + L.hw) / L.cell);
     if (i >= 0 && k >= 0 && i < L.n && k < L.n) set[k * L.n + i] = 1;
   }
-  return { y0: L.y0, h: L.h, n: L.n, cell: L.cell, hw: L.hw, set };
+  return { ci: L.ci, y0: L.y0, h: L.h, n: L.n, cell: L.cell, hw: L.hw, set };
 }
 // Is cell i of the course being laid where a ramp (or a ledge) arrives? The model sets each
 // sector's stones farthest first, so the outer ring at a ramp head can stand before the course
@@ -1328,8 +1543,10 @@ export function figures(trip, t, out, o = 0, surf = null) {
   if (L && trip.drop && tok.act === ACT.UNLOAD && tok.blend) {
     const d = trip.drop, e = smooth(tok.a / 0.85), v = smooth((tok.a - 0.35) / 0.65);
     const x0 = A[0], y0 = arrivedY() + L[1] / 2 + deck, z0 = A[2];
+    // (a stone for the next course, onto the course being laid: on the bed where it is not laid)
+    const dy = surf && trip.course === surf.ci + 1 && !setAt(surf, d[0], d[2]) ? d[1] - surf.h : d[1];
     out[o + 5] = x0 + (d[0] - x0) * e;
-    out[o + 6] = y0 + (d[1] - y0) * v;
+    out[o + 6] = y0 + (dy - y0) * v;
     out[o + 7] = z0 + (d[2] - z0) * e;
     const sq = Math.round(A[3] / (Math.PI / 2)) * (Math.PI / 2);
     out[o + 9] = lerpAngle(A[3], sq, e);

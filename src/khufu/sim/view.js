@@ -8,7 +8,7 @@ import { ELEM, HV } from './planner.js';
 import { GIZA, TURA, HEAVY, LAST } from './model.js';
 import { worksSchedule } from './works.js';
 import { theoryStats } from './compare.js';
-import { courseSurface, stockSpot, rampOpening, stagingCell } from './gangs.js';
+import { courseSurface, stockSpot, rampOpening, stagingCell, pileSlots, setAt, PILE_SLOT } from './gangs.js';
 import { FACES } from './ramps/straightZigzag.js';
 
 // Live state of a queue resource at time t (see resource.js): `pend` holds the service start
@@ -112,8 +112,10 @@ const workOf = (rt) => rt.work.flatMap((list, s) => list.map((w) => [s, w[0], w[
 // into the opening, which stays clear for the gangs until the course is finished: it is moved
 // to a place beside it (stagingCell()), where it lies (on the stone set there, if one is) until
 // the course is finished and it goes over to the finished courses with the rest: `held`.
+const slotCache = new WeakMap(), LEVER_V = 1.5;
 export function stonesView(sim) {
   const S = sim.state, piles = [], work = [], held = [];
+  let movingNow = null; // (the stones of the course being laid still on their way: movingCells)
   for (const ci of new Set([S.cur, S.look])) {
     const rt = !S.done && S.rt[ci];
     if (!rt) continue;
@@ -140,17 +142,108 @@ export function stonesView(sim) {
       const [x, z, fx, fz] = stockSpot(p, s), pi = piles.length;
       const top = (a) => a.slice(-6).reverse(); // (the top ones are still being levered onto the pile)
       // (with the course's ramp openings: the piles grow round them, pileSlot() in gangs.js)
-      piles.push({ ci, s, x, z, fx, fz, y: COURSES[ci].y0, cell: p.cell, hw: p.hw, h: p.h, n: p.n, openings: L.openings, trench: L.trench, sw: p.cell * 0.96, sh: p.h * 0.97, gn: gp.length, tn: tp.length, gTop: top(gp), tTop: top(tp) });
-      for (const [kind, i, t0, t1, move, rank, td] of wk) {
+      const P = { ci, s, x, z, fx, fz, y: COURSES[ci].y0, cell: p.cell, hw: p.hw, h: p.h, n: p.n, openings: L.openings, trench: L.trench, sw: p.cell * 0.96, sh: p.h * 0.97, gn: gp.length, tn: tp.length, gTop: top(gp), tTop: top(tp) };
+      // the next course's stones, delivered while the course below is still being laid: each
+      // where that course's stones were in place when it came (pileSlots() in gangs.js), and
+      // the spot they are levered onto from the sled on its bed where that is not laid yet
+      let m = slotCache.get(sim);
+      if (!m) slotCache.set(sim, (m = new Map()));
+      const Lb = ci > 0 ? layoutOf(sim, ci - 1) : null, r = P.sw / 2 - 0.05;
+      const ok = (b, cx, cz) => b < 0 || placedIn(Lb, rt.below[b], cx, cz, r);
+      for (const [kind, B] of [[0, rt.gPileB[s]], [1, rt.tPileB[s]]]) {
+        if (!B.some((b) => b >= 0)) continue;
+        // (worked out again only when the pile has changed: most do not from one view to the next)
+        const key = `${ci}:${s}:${kind}`, c = m.get(key);
+        let sl;
+        if (c && c.B.length === B.length && c.B.every((b, i) => b === B[i])) sl = c.sl;
+        else { sl = pileSlots(P, kind, B, ok); m.set(key, { B: B.slice(), sl }); }
+        // a column on the bed below is lifted onto that course's stones as the first one goes in
+        // under it: [from (s after this view's time), over (s)] per stone
+        const lift = new Float32Array(2 * B.length).fill(0);
+        for (let k = 0; k < B.length; k++) {
+          lift[2 * k] = -1e9; lift[2 * k + 1] = 1;
+          if (!sl[PILE_SLOT * k + 3] || ci === S.cur) continue;
+          const at = liftOf(sim, Lb, sl[PILE_SLOT * k], sl[PILE_SLOT * k + 1], r, movingNow || (movingNow = movingCells(sim, Lb)));
+          lift[2 * k] = at[0] - S.t; lift[2 * k + 1] = at[1];
+        }
+        P[kind ? 'tSlots' : 'gSlots'] = sl; P[kind ? 'tLift' : 'gLift'] = lift;
+        P.t = S.t; P.hb = COURSES[ci - 1].h;
+      }
+      if (ci !== S.cur && !setAt(courseSurfaceOf(sim), x, z)) P.sy = P.y - COURSES[S.cur].h + P.sh / 2;
+      piles.push(P);
+      for (const [kind, i, t0, t1, move, rank, td, b] of wk) {
         const cell = kind === 0 ? sec.giza[i] : sec.tura[i];
-        if (rampOpening(L, cell)) { const [hx, hz, hy] = stage(cell); work.push({ pile: pi, kind, i, t0, t1, move, rank, td, x: hx, z: hz, y: hy, held: 1 }); continue; }
+        const W = { pile: pi, kind, i, t0, t1, move, rank, td };
+        // A stone taken off a pile of the next course's stones (laid where the course below was
+        // in place: pileSlots) leaves from where it lay: its place worked out from the pile as it
+        // stood when the crew took it (the stones under it then: still lying, or taken after it)
+        if (Lb) {
+          const key = `w${ci}:${s}:${kind}:${i}`;
+          if (!m.has(key)) {
+            const B = kind ? rt.tPileB[s] : rt.gPileB[s], T = kind ? tp : gp, Bw = [];
+            for (let q = 0; q < rank; q++) {
+              let by = null;
+              for (const w of wk) if (w[0] === kind && w[5] === q && w[2] >= t0 && (!by || w[2] < by[2])) by = w; // (taken after it, or at the same moment from under it)
+              Bw.push(by ? by[7] ?? -1 : q < B.length && T[q] <= t0 ? B[q] : B[q] ?? -1);
+            }
+            Bw.push(b ?? -1);
+            if (Bw.some((v) => v >= 0)) { const sl = pileSlots(P, kind, Bw, ok), o = PILE_SLOT * rank; m.set(key, [sl[o], P.y + P.sh / 2 + sl[o + 2] * P.h, sl[o + 1]]); } else m.set(key, null);
+          }
+          const st = m.get(key);
+          if (st) { W.sx = st[0]; W.sy = st[1]; W.sz = st[2]; }
+        }
+        // (from a pile farther in than the model's own, moved at a lever's pace, at most
+        // LEVER_V: the time from the fitting)
+        const far = (x, z) => { if (W.sx !== undefined) W.move = Math.min(Math.max(move, Math.hypot(x - W.sx, z - W.sz) / LEVER_V), Math.max(move, t1 - t0 - 1)); };
+        if (rampOpening(L, cell)) { const [hx, hz, hy] = stage(cell); far(hx, hz); work.push({ ...W, x: hx, z: hz, y: hy, held: 1 }); continue; }
         const [cx, cz] = at(cell);
-        work.push({ pile: pi, kind, i, t0, t1, move, rank, td, x: cx, z: cz });
+        far(cx, cz);
+        work.push({ ...W, x: cx, z: cz });
       }
       for (const [kind, cell] of hs) { const [hx, hz, hy] = stage(cell); held.push({ pile: pi, kind, x: hx, z: hz, y: hy }); }
     }
   }
   return { t: S.t, piles, work, held };
+}
+// Were the stones of course layout L under a stone r m either side of (x, z) in place, by
+// record rec of the model ([Giza claims, Tura claims, stones still on their way]: placedBelow()
+// in model.js)? (Not where a ramp arrives: those wait until the course is done.)
+const whoOf = new WeakMap();
+function placedIn(L, rec, x, z, r) {
+  if (!whoOf.has(L)) {
+    const N = L.n * L.n, j = new Int32Array(N).fill(-1), sk = new Int32Array(N);
+    for (let s = 0; s < L.sectors; s++) for (const k of [0, 1]) for (let a = L.off[2 * s + k], q = 0; a < L.off[2 * s + k + 1]; a++, q++) { j[L.cells[a]] = q; sk[L.cells[a]] = 2 * s + k; }
+    whoOf.set(L, { j, sk });
+  }
+  const who = whoOf.get(L);
+  for (const dx of [-r, r]) for (const dz of [-r, r]) {
+    const i = Math.floor((x + dx + L.hw) / L.cell), k = Math.floor((z + dz + L.hw) / L.cell);
+    if (i < 0 || k < 0 || i >= L.n || k >= L.n) return false;
+    const c = k * L.n + i, q = who.j[c], s = who.sk[c] >> 1, kind = who.sk[c] & 1;
+    if (q < 0 || q >= rec[kind][s] || rampOpening(L, c) || rec[2].some((m) => m[0] === s && m[1] === kind && m[2] === q)) return false;
+  }
+  return true;
+}
+// When a stone lying on the bed of the course being laid (layout L) r m either side of (x, z)
+// is lifted onto its stones: [from, over] (from −∞: already on them; +∞: not yet). As the first
+// stone under it is levered in: over that stone's moving time.
+function liftOf(sim, L, x, z, r, moving) {
+  const surf = courseSurfaceOf(sim);
+  let from = Infinity, over = 1;
+  for (const dx of [-r, r]) for (const dz of [-r, r]) if (setAt(surf, x + dx, z + dz)) return [-Infinity, 1];
+  for (const [cx, cz, t0, move] of moving) if (Math.abs(cx - x) < r + L.cell / 2 && Math.abs(cz - z) < r + L.cell / 2 && t0 < from) { from = t0; over = move; }
+  return [from, over];
+}
+// the places of the stones of the course being laid (layout L) still on their way to them:
+// [x, z, claimed, moving time] each
+function movingCells(sim, L) {
+  const S = sim.state, rt = S.rt[S.cur], p = sim.plan(S.cur), out = [];
+  for (let s = 0; s < rt.nSec; s++) for (const w of rt.work[s]) {
+    if (w[2] + w[4] <= S.t) continue;
+    const cell = (w[0] === 0 ? p.sectors[s].giza : p.sectors[s].tura)[w[1]];
+    if (!rampOpening(L, cell)) out.push([-L.hw + ((cell % L.n) + 0.5) * L.cell, -L.hw + (((cell / L.n) | 0) + 0.5) * L.cell, w[2], Math.max(1, w[4])]);
+  }
+  return out;
 }
 // course layouts, kept per run (they only depend on the plan)
 const layouts = new WeakMap();
