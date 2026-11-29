@@ -20,8 +20,14 @@
 //    and rest there on the floor of its central channel. They are slid down into the
 //    ascending passage at the end of the build. (At Giza that happened after the burial,
 //    which is after the time the timeline covers; here it is the last thing before the end.)
+//  - The access stair up to the entrance (not historical: the casing was smooth, and the
+//    model adds it so the entrance can be walked to). It is built after the capstone, once the
+//    ramps are down, in layers at the heights of the pyramid's courses, by pairs of men carrying
+//    small blocks up it (stair.js); the timeline runs on until it is finished (W.stair.t1, the
+//    summary's finishT).
 // No three.js, no DOM: this runs in the worker, in the page and in Node.
 import { COURSES, ELEMENTS, LEVELS, floorY, ceilY, courseAt } from '../data.js';
+import { stairSchedule } from './stair.js';
 import { DAY } from './params.js';
 
 const D = Math.PI / 180;
@@ -69,6 +75,9 @@ const PLUG_X = (ASC.x0 + ASC.x1) / 2;
 const SLIDE_V = 0.4; // m/s, a controlled slide on a wetted bed, checked by ropes
 const SLIDE_GAP = 120; // s between one plug and the next
 
+// ---- the access stair: see stair.js ---------------------------------------------------
+export { STAIR_LAYERS, stairAt } from './stair.js';
+
 // The whole schedule, from the run's summary (courseOpen, courseDone, elemDone, endT, elem).
 export function worksSchedule(sum) {
   const E = (id) => sum.elemDone[sum.elem.indexOf(id) + 1];
@@ -99,6 +108,9 @@ export function worksSchedule(sum) {
   const slide0 = sum.endT - 3600 - (PLUGS.length - 1) * SLIDE_GAP - slideDur;
   const slide = PLUGS.map((_, k) => [slide0 + k * SLIDE_GAP, slide0 + k * SLIDE_GAP + slideDur]);
 
+  // the access stair: begun once the capstone is set and the ramps are down
+  const stair = stairSchedule(sum.endT);
+
   // relieving chambers: each is roofed when the course over its top is finished
   const relieving = el('relieving').voids.map((v, i) => {
     const yTop = Math.max(ceilY(v, v.z0), ceilY(v, v.z1), ceilY(v, (v.z0 + v.z1) / 2));
@@ -125,8 +137,9 @@ export function worksSchedule(sum) {
     { id: 'king-shafts', label: "King's Chamber shafts complete", t: E('king-shafts') },
     { id: 'plugged', label: 'Ascending passage plugged', t: slide[slide.length - 1][1] },
     { id: 'pyramidion', label: 'Capstone set', t: E('pyramidion') },
+    { id: 'stair', label: 'Access stair built up to the entrance', t: stair.t1 },
   ].sort((a, b) => a.t - b.t);
-  return { stages, stop, ascCourse, plugs: { lower, slide, storeT, wallsCourse, roofCourse, ASC_LOW }, relieving, order };
+  return { stages, stop, ascCourse, plugs: { lower, slide, storeT, wallsCourse, roofCourse, ASC_LOW }, relieving, stair, order };
 }
 
 // Where the tunnelling stands at time t: the face of the descending passage (desc) and of

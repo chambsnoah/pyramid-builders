@@ -12,11 +12,21 @@
 // 3. The tunnelling rate the schedule implies is plausible for copper tools in limestone.
 // 4. Where the plugs rest: inside the gallery's central channel while stored, filling the
 //    lower end of the ascending passage at the end.
+// 5. The access stair: not there while the pyramid (and its ramps) are being built, then
+//    built after the capstone in layers at the course heights, and finished at the end of
+//    the timeline.
+// 6. The crew building it (sim/stair.js), played second by second: every block is carried from
+//    the stockpile to its place by its pair, which is never asked to be in two places; nobody
+//    walks into anybody else, into a block (carried, being set, set, or stacked), into the
+//    casing or off the side of the stair; everyone stands on what is built where he is; the
+//    carried blocks clear what is under them; nothing jumps; a block set is where it was
+//    carried to; and the crew and the stockpile are there only while the stair is built.
 import { runFull, DAY, YEAR, ELEM, tagOf } from '../src/khufu/sim/index.js';
 import { runSummary } from '../src/khufu/sim/view.js';
-import { worksSchedule, tunnelAt, diggersAt, plugsAt, MAX_DIGGERS, DIG, FIGURE, FIG_S, PLUGS, PLUG_SIZE } from '../src/khufu/sim/works.js';
+import { worksSchedule, tunnelAt, diggersAt, plugsAt, stairAt, STAIR_LAYERS, MAX_DIGGERS, DIG, FIGURE, FIG_S, PLUGS, PLUG_SIZE } from '../src/khufu/sim/works.js';
 import * as THREE from 'three';
-import { COURSES, ELEMENTS, LEVELS, floorY, ceilY } from '../src/khufu/data.js';
+import { COURSES, ELEMENTS, LEVELS, ENTRANCE_Y, STAIR, AXIS_X, floorY, ceilY } from '../src/khufu/data.js';
+import * as SC from '../src/khufu/sim/stair.js';
 
 let failed = 0;
 const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok) failed++; };
@@ -56,7 +66,7 @@ before(T['plugs-stored'], T['gallery-roof-over-plugs'], 'the plugs are lowered i
 before(T.antechamber, T.king, "the antechamber's granite is set before the King's Chamber is roofed");
 before(T.queen, T['queen-shafts'], "the Queen's Chamber shafts are finished after the chamber");
 before(T.king, T['king-shafts'], "the King's Chamber shafts are finished after the chamber");
-const others = W.order.filter((w) => w.id !== 'plugged' && w.id !== 'pyramidion').map((w) => w.t);
+const others = W.order.filter((w) => w.id !== 'plugged' && w.id !== 'pyramidion' && w.id !== 'stair').map((w) => w.t);
 before(Math.max(...others), W.plugs.slide[0][0], 'the plugs are slid down after every other room is finished');
 before(T.plugged, T.pyramidion, 'the ascending passage is plugged before the end of the build');
 check(sum.milestones.some((m) => m.label === 'Subterranean chamber left unfinished') && sum.milestones.some((m) => m.label === 'Ascending passage plugged'), 'the milestones include the tunnel and the plugs');
@@ -174,6 +184,110 @@ plugsAt(W, sum.endT, pbuf);
 check(PLUGS.every((_, k) => plugFits(asc, k, 'at the end')), 'at the end the plugs lie whole inside the lower end of the ascending passage, on its floor');
 const low = pbuf[2] + (PLUG_SIZE[1] / 2) * Math.sin(pbuf[3]) - (PLUGS[0].len / 2) * Math.cos(pbuf[3]); // its bottom edge, on the floor
 check(Math.abs(low - LEVELS.ascendingStartZ) < 0.2, `the lowest plug's lower end is at the bottom of the ascending passage (z ${low.toFixed(2)} vs ${LEVELS.ascendingStartZ.toFixed(2)})`);
+
+// ---- 5. the access stair -----------------------------------------------------------------
+const st = W.stair, stairDays = (st.t1 - st.t0) / DAY;
+console.log(`  access stair: ${STAIR_LAYERS.length} layers over ${stairDays.toFixed(1)} working days, ${day(st.t0)} to ${day(st.t1)}`);
+check(st.t0 === sum.endT && sum.finishT === st.t1, 'the stair is begun when the capstone is set, and the timeline ends when it is finished');
+check([0, sum.endT / 2, sum.endT - 1, sum.endT].every((t) => stairAt(W, t) === 0), 'no stair stands while the pyramid and its ramps are being built');
+check(stairAt(W, st.t1) === ENTRANCE_Y, `finished, the stair reaches the entrance (${stairAt(W, st.t1).toFixed(2)} m)`);
+check(STAIR_LAYERS.every(([y], i) => i === STAIR_LAYERS.length - 1 ? y === ENTRANCE_Y : Math.abs(y - COURSES[i].y1) < 1e-9), 'its layers are laid at the heights of the pyramid\'s courses');
+{ // it rises layer by layer, never down, a layer at a time
+  let prev = 0, ok = true, seen = 0;
+  for (let t = st.t0; t < st.t1 + 600; t += 600) { const y = stairAt(W, t); if (y < prev || (y > prev && STAIR_LAYERS.findIndex(([h]) => h === y) !== STAIR_LAYERS.findIndex(([h]) => h === prev) + 1)) ok = false; if (y !== prev) seen++; prev = y; }
+  check(ok && seen === STAIR_LAYERS.length, `it rises one layer at a time (${seen} layers seen in 10-minute steps)`);
+}
+check(stairDays > 10 && stairDays < 60, `it takes ${stairDays.toFixed(0)} working days (10–60), ${SC.NB} blocks of ${SC.LAYERS.reduce((a, L) => a + L.vol, 0).toFixed(0)} m³`);
+check(sum.milestones.some((m) => m.label === 'Access stair built' && m.t === st.t1), 'the milestones include the access stair');
+
+// ---- 6. the crew building the stair -------------------------------------------------------
+{
+  const NB = SC.NB, P = SC.PAIRS;
+  let slack = Infinity, longest = 0, early = 0;
+  for (let b = 0; b < NB; b++) {
+    const T = SC.tripTimes(W, b);
+    longest = Math.max(longest, T.s - T.tp0);
+    if (b < P && T.tp0 < st.t0) early++;
+    if (b >= P) slack = Math.min(slack, T.tp0 - SC.tripTimes(W, b - P).tr1);
+  }
+  check(slack >= 0 && early === 0, `each pair is back at the stockpile before it takes its next block (at least ${slack.toFixed(0)} s to spare), and the first are taken after the capstone`);
+  check(longest <= SC.MAX_TRIP, `a pair takes at most ${longest.toFixed(0)} s from taking a block to setting it (≤ ${SC.MAX_TRIP}, which the stockpile drawing counts on)`);
+  const CR = SC.CREW, SF = SC.SFIG, STN = SC.STONE;
+  const out = new Float64Array(CR * SF), prev = new Float64Array(CR * SF), pairs = new Int16Array(P * 3), stones = new Float64Array(P * STN);
+  const pile = new Float64Array(SC.MAX_STAIR_STONES * STN), prevStone = new Float64Array(P * 3);
+  const ss = {};
+  let n = 0, close = 0, inBlock = 0, inFace = 0, offEdge = 0, air = 0, jumps = 0, blockLow = 0, stoneJump = 0, misplaced = 0, sets = 0, first = true;
+  const ex = {};
+  const note = (k, v) => { if (!ex[k]) ex[k] = v; };
+  // a man (r 0.2 m, 1.75 m tall) and a box (x, y middle, z, yaw, w, h, d)
+  const inside = (x, y, z, b, o) => {
+    const dx = x - b[o], dz = z - b[o + 2], c = Math.cos(b[o + 3]), s = Math.sin(b[o + 3]);
+    const lx = dx * c - dz * s, lz = dx * s + dz * c;
+    return Math.abs(lx) < b[o + 4] / 2 + 0.15 && Math.abs(lz) < b[o + 6] / 2 + 0.15 && y < b[o + 1] + b[o + 5] / 2 - 0.05 && y + 1.75 > b[o + 1] - b[o + 5] / 2;
+  };
+  const setAt = new Map(); // block set time → where it is to go
+  for (let t = st.t0 - 10; t < st.t1 + 10; t += 1) {
+    const r = SC.stairCrewAt(W, t, out, pairs, stones);
+    const np = SC.stairStonesAt(W, t, pile);
+    if (t < st.t0 || t >= st.t1) { if (r.men || np) { note('outside', day(t)); misplaced++; } continue; }
+    const sst = SC.stairState(W, t, ss);
+    n++;
+    for (let i = 0; i < r.men; i++) {
+      const f = i * SF, x = out[f], y = out[f + 1], z = out[f + 2];
+      if (Math.abs(SC.surfaceAt(sst, x, z) - y) > 0.01) { air++; note('air', [day(t), i]); }
+      if (z > SC.zFace(y) - 0.15) { inFace++; note('face', [day(t), i]); }
+      if (z > STAIR.zFoot && Math.abs(x - AXIS_X) > 1.05 - 0.15 && y > 0.3) { offEdge++; note('edge', [day(t), i]); }
+      for (let j = i + 1; j < r.men; j++) {
+        const g = j * SF, d = Math.hypot(out[g] - x, out[g + 2] - z);
+        if ((i >> 1) === (j >> 1) && i < 2 * P) { if (d < 0.6) { close++; note('pair', [day(t), i, j, d]); } continue; } // (at a corner, 1.4 m apart along the way is less across it)
+        if (d < 0.4 && Math.abs(out[g + 1] - y) < 1.5) { close++; note('close', [day(t), i, j, d]); }
+      }
+      for (let k = 0; k < r.stones; k++) if (inside(x, y, z, stones, k * STN)) { inBlock++; note('carried', [day(t), i, k]); }
+      for (let k = 0; k < np; k++) if (inside(x, y, z, pile, k * STN)) { inBlock++; note('lying', [day(t), i, k]); }
+      if (!first && Math.hypot(x - prev[f], y - prev[f + 1], z - prev[f + 2]) > 2.2) { jumps++; note('jump', [day(t), i]); }
+    }
+    for (let p = 0; p < P; p++) {
+      const k = pairs[3 * p + 1];
+      if (k < 0) { prevStone[3 * p] = NaN; continue; }
+      const o = k * STN, bot = stones[o + 1] - stones[o + 5] / 2, hw = stones[o + 4] / 2 - 0.02, hd = stones[o + 6] / 2 - 0.02;
+      let under = 0;
+      for (const [a, b] of [[-1, -1], [1, 1], [-1, 1], [1, -1], [0, 0]]) under = Math.max(under, SC.surfaceAt(sst, stones[o] + a * hw, stones[o + 2] + b * hd));
+      if (bot < under - 0.03) { blockLow++; note('low', [day(t), p]); }
+      if (!Number.isNaN(prevStone[3 * p]) && Math.hypot(stones[o] - prevStone[3 * p], stones[o + 1] - prevStone[3 * p + 1], stones[o + 2] - prevStone[3 * p + 2]) > 1.5) { stoneJump++; note('stone', [day(t), p]); }
+      prevStone[3 * p] = stones[o]; prevStone[3 * p + 1] = stones[o + 1]; prevStone[3 * p + 2] = stones[o + 2];
+    }
+    prev.set(out); first = false;
+  }
+  // each block, a moment before it is set, is (all but) in its place, in its pair's hands
+  for (let b = 0; b < NB; b += 7) {
+    const T = SC.tripTimes(W, b), B = SC.blockOf(b), p = b % P;
+    SC.stairCrewAt(W, T.s - 0.01, out, pairs, stones);
+    const o = pairs[3 * p + 1] * STN;
+    sets++;
+    if (pairs[3 * p] !== 2 || Math.hypot(stones[o] - B.x, stones[o + 1] - B.y, stones[o + 2] - B.z) > 0.01) { misplaced++; note('set', [b, pairs[3 * p]]); }
+  }
+  // a block taken off its stack starts on the top of it (the last stacks hold fewer blocks)
+  let liftBad = 0, lifts = 0;
+  for (let b = 0; b < NB; b++) {
+    const T = SC.tripTimes(W, b), [p, q, i] = SC.stackOf(b);
+    SC.stairCrewAt(W, T.tp0 + 0.01, out, pairs, stones);
+    const o = pairs[3 * p + 1] * STN, holds = Math.min(SC.STACK, Math.ceil((NB - p) / P) - q * SC.STACK);
+    const tierBase = (Math.ceil((holds - i) / 16) - 1) * (SC.STACK_H / 4);
+    lifts++;
+    if (pairs[3 * p + 1] < 0 || Math.abs(stones[o + 1] - stones[o + 5] / 2 - tierBase) > 0.01) { liftBad++; note('lift', [b, stones[o + 1] - stones[o + 5] / 2, tierBase]); }
+  }
+  check(liftBad === 0, `every block is taken from the top tier of its stack, the last (smaller) stacks too (${liftBad} of ${lifts} not) ${ex.lift ? JSON.stringify(ex.lift) : ''}`);
+  const pileAt = (t) => { const k = SC.stairStonesAt(W, t, pile); let v = 0; for (let i = 0; i < k; i++) if (pile[i * STN + 4] === SC.STACK_W) v += pile[i * STN + 4] * pile[i * STN + 5] * pile[i * STN + 6]; return v; }; // (the stacks, not the blocks of the row being laid)
+  console.log(`  the crew: ${P} pairs and an overseer, ${n} moments 1 s apart; the stockpile ${pileAt(st.t0).toFixed(0)} m³ at the start`);
+  check(close === 0, `nobody comes within 0.4 m of a man of another pair, nor within 0.6 m of his own partner (${close}) ${ex.close || ex.pair ? JSON.stringify(ex.close || ex.pair) : ''}`);
+  check(inBlock === 0, `nobody stands in a block: carried, being set, set in the row or stacked (${inBlock}) ${ex.carried || ex.lying ? JSON.stringify(ex.carried || ex.lying) : ''}`);
+  check(inFace === 0 && offEdge === 0, `nobody stands in the casing (${inFace}) or off the side of the stair (${offEdge})`);
+  check(air === 0, `everyone stands on what is built where he is, to 1 cm (${air}) ${ex.air ? JSON.stringify(ex.air) : ''}`);
+  check(blockLow === 0, `the carried blocks clear what is under them (${blockLow}) ${ex.low ? JSON.stringify(ex.low) : ''}`);
+  check(jumps === 0 && stoneJump === 0, `nobody, and no carried block, jumps between 1 s steps (${jumps}, ${stoneJump}) ${ex.jump || ex.stone ? JSON.stringify(ex.jump || ex.stone) : ''}`);
+  check(misplaced === 0, `every block is in its place, in its pair's hands, as it is set (${sets} looked at); no crew or stockpile outside the stair's building ${ex.set || ex.outside ? JSON.stringify(ex.set || ex.outside) : ''}`);
+  check(pileAt(st.t1 - 1) === 0 && pileAt(st.t0) > 0.9 * SC.LAYERS.reduce((a, L) => a + L.vol, 0), 'the stockpile holds the stair\'s stone at the start and is used up at the end');
+}
 void tagOf; void YEAR;
 
 console.log(failed ? `${failed} check(s) failed` : 'all checks passed');

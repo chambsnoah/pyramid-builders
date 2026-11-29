@@ -8,6 +8,8 @@
 //  - every sled and stone always (two instanced meshes).
 // Gangs join the bubble nearest first and leave it only beyond NEAR_OUT m, so one walking
 // along the edge does not flicker between the two.
+// After the capstone, with the gangs gone, it draws the crew building the access stair the same
+// way: pairs of men carrying blocks up it on poles, and an overseer (sim/stair.js).
 // It also draws the ramps as the gangs walk on them: the straight ramps against the middle
 // of each face and the zigzag ledge above switchY, or the theory's own paths: the spiral
 // ledges round the faces, or the floor of the internal ramp inside the masonry
@@ -16,10 +18,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Crowd } from '../workers.js';
 import { buildTextures as buildAssetTextures, buildMaterials, buildGeometries } from '../assets.js';
-import { figures, crewSpec, ACT, POSE, SLED, FIG } from './sim/gangs.js';
+import { figures, crewSpec, courseSurface, ACT, POSE, SLED, FIG } from './sim/gangs.js';
 import { FACES } from './sim/ramps/straightZigzag.js';
-import { TAN } from './data.js';
+import { TAN, HALF } from './data.js';
 import { FIGURE } from './sim/works.js';
+import { stairCrewAt, CREW, SFIG, SPOSE, STONE, PAIRS } from './sim/stair.js';
 
 export const NEAR = 120, NEAR_OUT = 140, FAR = 700, BUDGET = 1500;
 
@@ -27,6 +30,11 @@ const CROWD_POSE = ['rest', 'pull', 'idle', 'pour', 'lever', 'push', 'kneel']; /
 // core, casing, granite, and the capstone gilded like the pyramidion it becomes (monument.js)
 const STONE_COLOR = [0xe2cd9f, 0xf4ecd8, 0x9b7f78, 0xd9b44a].map((c) => new THREE.Color(c));
 const HAULING = new Set([ACT.HAUL, ACT.WAIT, ACT.TURN]);
+// the stair crew's poses (SPOSE) as the crowd renderer's, and how far a simple figure leans
+const STAIR_POSE = ['rest', 'idle', 'carryShoulder', 'lever', 'kneel', 'point'];
+const STAIR_LEAN = [0, 0, 0.05, 0.3, 0.35, 0];
+const STAIR_COLOR = new THREE.Color(0xf2e6cc); // (the stair's stone, monument.js)
+const STAIR_KEY = 1e9; // crowd owner keys of the stair crew (gangs use g·1000 + j)
 
 // a sled 1 m wide and 1 m long (scaled per gang), 0.22 m high: two runners and crossbars
 function sledGeometry() {
@@ -50,9 +58,13 @@ export class Bubble {
   constructor(scene) {
     this.scene = scene;
     this.trips = []; this.bufs = []; this.acts = [];
+    this.surf = null; this.surfSig = ''; this.surfL = null; this.surfC = null; this.surfBase = ''; // the course being laid, as gangs walk on it (setCourse, surfaceAt)
     this.inside = new Set(); // gangs drawn as articulated workers
     this.crowd = null; // made on first use (it builds the small pyramid's textures)
     this.ramps = null; this.rampKey = null; this.visible = true;
+    // the crew building the access stair (setStair): men, what each pair does, the blocks they carry
+    this.stairW = null; this.gangsEnd = Infinity; this.crew = new Float32Array(CREW * SFIG); this.crewPairs = new Int16Array(PAIRS * 3);
+    this.crewStones = new Float32Array(PAIRS * STONE); this.crewN = 0; this.crewNear = false;
     this.info = { gangs: 0, near: 0, workers: 0, far: 0, ms: 0 };
 
     this.sleds = new THREE.InstancedMesh(sledGeometry(), new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 0.9 }), 256);
@@ -77,13 +89,30 @@ export class Bubble {
       this.trips[trip.g] = trip;
     }
   }
-  reset() { this.trips = []; this.bufs = []; this.inside.clear(); this.rampKey = null; }
+  reset() { this.trips = []; this.bufs = []; this.inside.clear(); this.rampKey = null; this.surf = null; this.surfSig = ''; this.surfL = null; this.surfC = null; this.surfBase = ''; }
+  // the course being laid as drawn (WorkingCourse): people stand on its stones (courseSurface)
+  setCourse(layout, course) {
+    this.surfL = layout; this.surfC = course;
+    this.surfBase = course && layout ? `${course.ci}:${course.gClaim.join(',')}:${course.tClaim.join(',')}:${course.heavyState.join('')}` : '';
+  }
+  // that surface at time t: a stone on its way to its place stands there once it has arrived,
+  // which can happen between two replies of the worker (with the claims unchanged)
+  surfaceAt(t) {
+    const L = this.surfL, c = this.surfC;
+    let sig = this.surfBase || '';
+    if (sig && c.work) for (const w of c.work) if (w[3] > t) sig += `;${w[0]},${w[1]},${w[2]}`;
+    if (sig !== this.surfSig) { this.surfSig = sig; this.surf = sig ? courseSurface(L, { ...c, t }) : null; }
+    return this.surf;
+  }
+  // the gangs shown or not (not once the build is done); the stair crew is drawn either way
   setVisible(on) {
     this.visible = on;
-    for (const m of [this.sleds, this.stones, this.far]) m.visible = on;
+    this.sleds.visible = on;
     if (this.rampMesh) this.rampMesh.visible = on;
-    if (this.crowd) for (const m of this.crowdMeshes) m.visible = on;
   }
+  // the works schedule (sim/works.js), for the crew building the access stair (from the end of
+  // the build, when the gangs are done)
+  setStair(W) { this.stairW = W && W.stair ? W : null; this.gangsEnd = this.stairW ? this.stairW.stair.t0 : Infinity; }
 
   makeCrowd() {
     buildAssetTextures(); buildMaterials(); buildGeometries();
@@ -112,7 +141,9 @@ export class Bubble {
     if (r.Y > 0) for (let f = 0; f < 4; f++) {
       // stations from the inner end of the 1:1 drop to the foot, with the height at each
       const st = [[r.hr - r.Y, 0], [r.hr, r.Y], [r.hr + r.plat, r.Y], [r.F, 0]];
-      const sec = ([rr, a]) => [P(f, rr, -(r.w / 2 + a), -0.3), P(f, rr, -r.w / 2, a), P(f, rr, r.w / 2, a), P(f, rr, r.w / 2 + a, -0.3)];
+      // (the sides at 1:1 all the way down to the ground: each side between two stations is then
+      // one plane, with no crease where the landing on top meets the slope)
+      const sec = ([rr, a]) => [P(f, rr, -(r.w / 2 + a + 0.3), -0.3), P(f, rr, -r.w / 2, a), P(f, rr, r.w / 2, a), P(f, rr, r.w / 2 + a + 0.3, -0.3)];
       for (let i = 0; i < 3; i++) {
         const s0 = sec(st[i]), s1 = sec(st[i + 1]);
         for (let k = 0; k < 3; k++) quad(s0[k], s1[k], s1[k + 1], s0[k + 1]);
@@ -121,22 +152,57 @@ export class Bubble {
     // the zigzag (or a spiral ledge): a ledge zw wide along the path, with its outer side
     // built down to the face; the internal ramp: just its floor, a slab inside the masonry
     const ledge = (p, w, inside) => {
+      const h = w / 2, done = []; // (the flights already drawn, below this one)
+      // what the outer side of a flight comes down onto at o: the face, or a flight below whose
+      // ledge is under it there (near the top the flights are short and close together: built
+      // down to the face, each would cut through the one below)
+      const floorAt = (o) => {
+        let y = TAN * (HALF - Math.max(Math.abs(o[0]), Math.abs(o[2])));
+        for (const f of done) {
+          const t = ((o[0] - f.a[0]) * f.dx + (o[2] - f.a[2]) * f.dz) / (f.L * f.L);
+          if (t < 0 || t > 1 || Math.abs((o[0] - f.a[0]) * f.px + (o[2] - f.a[2]) * f.pz) > h) continue;
+          const top = f.a[1] + (f.b[1] - f.a[1]) * t;
+          if (top < o[1] - 0.05) y = Math.max(y, top);
+        }
+        return Math.min(y, o[1] - 0.05);
+      };
       for (let i = 0; i + 5 < p.length; i += 3) {
         const a = [p[i], p[i + 1], p[i + 2]], b = [p[i + 3], p[i + 4], p[i + 5]];
         const dx = b[0] - a[0], dz = b[2] - a[2], L = Math.hypot(dx, dz);
         if (L < 1e-6) continue;
         let px = -dz / L, pz = dx / L;
         if (px * (a[0] + b[0]) + pz * (a[2] + b[2]) < 0) { px = -px; pz = -pz; } // p points away from the pyramid's axis
-        const h = w / 2, drop = inside ? 0.4 : w * TAN + 1;
         const ai = [a[0] - px * h, a[1], a[2] - pz * h], ao = [a[0] + px * h, a[1], a[2] + pz * h];
         const bi = [b[0] - px * h, b[1], b[2] - pz * h], bo = [b[0] + px * h, b[1], b[2] + pz * h];
-        const ad = [ao[0], ao[1] - drop, ao[2]], bd = [bo[0], bo[1] - drop, bo[2]];
         quad(ai, bi, bo, ao);
-        quad(ao, bo, bd, ad, [px, 0, pz]);
-        // the ends of each flight, closed down to the face
+        // the outer side, built down to what is under it (in 2 m pieces)
+        const at = (k) => [ao[0] + (bo[0] - ao[0]) * k, ao[1] + (bo[1] - ao[1]) * k, ao[2] + (bo[2] - ao[2]) * k];
+        const down = (q) => [q[0], inside ? q[1] - 0.4 : floorAt(q), q[2]];
+        const n = inside ? 1 : Math.max(1, Math.ceil(L / 2));
+        let q0 = ao, d0 = down(ao);
+        const ad = d0;
+        for (let k = 1; k <= n; k++) {
+          const q1 = at(k / n), d1 = down(q1);
+          quad(q0, q1, d1, d0, [px, 0, pz]);
+          q0 = q1; d0 = d1;
+        }
+        const bd = d0;
+        // the ends of each flight, closed down to what is under them
         const L2 = [dx / L, 0, dz / L];
         tri(ai, ao, ad, [-L2[0], 0, -L2[2]]);
         tri(bi, bo, bd, L2);
+        done.push({ a, b, dx, dz, L, px, pz });
+        // inside the masonry: where its roof thins out near the top of the built courses, the
+        // gallery is a trench open to the sky (rampTrench() in sim/view.js), walled up to that top
+        if (inside && r.built > 0 && Math.max(a[1], b[1]) > r.built - r.clear && Math.min(a[1], b[1]) < r.built) {
+          const k = (y) => (b[1] - a[1] > 1e-9 ? Math.min(1, Math.max(0, (y - a[1]) / (b[1] - a[1]))) : 0);
+          const k0 = k(r.built - r.clear), k1 = k(r.built);
+          const at = (q, kk, off) => [q[0] + dx * kk + px * off, a[1] + (b[1] - a[1]) * kk, q[2] + dz * kk + pz * off];
+          for (const side of [-1, 1]) {
+            const f0 = at(a, k0, side * h), f1 = at(a, k1, side * h);
+            quad(f0, f1, [f1[0], r.built, f1[2]], [f0[0], r.built, f0[2]], [-side * px, 0, -side * pz]);
+          }
+        }
       }
     };
     if (r.zig) r.zig.forEach((p) => ledge(p, r.zw, false));
@@ -152,18 +218,20 @@ export class Bubble {
   }
 
   // ---- every frame ----------------------------------------------------------------------
-  // t: the timeline's time; cam: the camera (its position decides the bubble)
-  update(t, cam, dt) {
+  // t: the timeline's time; cam: the camera (its position decides the bubble); gangs: whether
+  // to place the gangs (by default, until the end of the build; the page passes whether they
+  // are shown). The stair's crew is placed either way.
+  update(t, cam, dt, gangs = t <= this.gangsEnd) {
     const t0 = performance.now();
     const cx = cam.position.x, cy = cam.position.y, cz = cam.position.z;
     let ns = 0, nst = 0, nfar = 0, people = 0;
     const near = [];
-    const S = this.sleds, St = this.stones, F = this.far;
-    for (let g = 0; g < this.trips.length; g++) {
+    const S = this.sleds, St = this.stones, F = this.far, surf = this.surfaceAt(t);
+    for (let g = 0; g < (gangs ? this.trips.length : 0); g++) {
       const trip = this.trips[g];
       if (!trip || trip.away) continue; // (a levy gang off site)
       const o = this.bufs[g];
-      const tok = figures(trip, t, o);
+      const tok = figures(trip, t, o, 0, surf);
       this.acts[g] = tok.act;
       const L = trip.load;
       // sled and stone
@@ -184,6 +252,24 @@ export class Bubble {
       if (d < (this.inside.has(g) ? NEAR_OUT : NEAR)) near.push([d, g, n]);
       else if (d < FAR) nfar = this.simpleFigures(o, n, nfar);
     }
+    // the stair crew: the blocks on their poles; the men near (articulated) or far (simple)
+    const crew = this.crew, cr = this.stairW ? stairCrewAt(this.stairW, t, crew, this.crewPairs, this.crewStones) : { men: 0, stones: 0 };
+    this.crewN = cr.men;
+    for (let k = 0; k < cr.stones && nst < St.instanceMatrix.count; k++) {
+      const o = k * STONE, c = this.crewStones;
+      E3.set(0, c[o + 3], 0); Q.setFromEuler(E3);
+      M4.compose(V.set(c[o], c[o + 1], c[o + 2]), Q, SC.set(c[o + 4], c[o + 5], c[o + 6]));
+      St.setMatrixAt(nst, M4); St.setColorAt(nst, STAIR_COLOR); nst++;
+    }
+    let crewD = Infinity;
+    for (let j = 0; j < cr.men; j++) crewD = Math.min(crewD, Math.hypot(crew[j * SFIG] - cx, crew[j * SFIG + 1] - cy, crew[j * SFIG + 2] - cz));
+    this.crewNear = cr.men > 0 && crewD < (this.crewNear ? NEAR_OUT : NEAR);
+    if (cr.men && !this.crewNear && crewD < FAR) for (let j = 0; j < cr.men && nfar < F.instanceMatrix.count; j++) {
+      const f = j * SFIG, pose = crew[f + 4];
+      E3.set(STAIR_LEAN[pose], crew[f + 3], 0); Q.setFromEuler(E3);
+      M4.compose(V.set(crew[f], crew[f + 1] - (pose === SPOSE.KNEEL ? 0.4 : 0), crew[f + 2]), Q, SC.set(1, 1, 1));
+      F.setMatrixAt(nfar++, M4);
+    }
     S.count = ns; St.count = nst;
     S.instanceMatrix.needsUpdate = true; St.instanceMatrix.needsUpdate = true; if (St.instanceColor) St.instanceColor.needsUpdate = true;
 
@@ -202,9 +288,10 @@ export class Bubble {
     this.inside = inside;
     F.count = nfar; F.instanceMatrix.needsUpdate = true;
 
-    if (inside.size && !this.crowd) this.makeCrowd();
-    if (this.crowd) this.drawCrowd(inside, dt);
-    this.info = { gangs: this.trips.filter(Boolean).length, people, near: inside.size, workers: used, far: nfar, ms: performance.now() - t0 };
+    const crewNear = this.crewNear && used + cr.men <= BUDGET;
+    if ((inside.size || crewNear) && !this.crowd) this.makeCrowd();
+    if (this.crowd) this.drawCrowd(inside, dt, crewNear ? cr.men : 0);
+    this.info = { gangs: this.trips.filter(Boolean).length, people, near: inside.size, workers: used, far: nfar, stairCrew: cr.men, stairNear: crewNear, t, ms: performance.now() - t0 };
   }
 
   // the n people of one gang (figures() output o) as simple figures from instance `at` on;
@@ -221,7 +308,7 @@ export class Bubble {
     return at;
   }
 
-  drawCrowd(inside, dt) {
+  drawCrowd(inside, dt, crewN = 0) {
     const W = this.crowd.workers;
     let k = 0;
     const order = [...inside].sort((a, b) => a - b);
@@ -240,9 +327,33 @@ export class Bubble {
         w.dist = o[f + 5]; w.spd = o[f + 6];
       }
     }
+    // the stair crew, after the gangs
+    const crewBase = k, crew = this.crew;
+    for (let j = 0; j < crewN; j++) {
+      const w = W[k++], f = j * SFIG, key = STAIR_KEY + j;
+      if (w.owner !== key) { w.owner = key; w.ang = null; w.act = (j * 0.37) % 6; }
+      w.visible = true;
+      w.pos.set(crew[f], crew[f + 1], crew[f + 2]);
+      w.yaw = crew[f + 3]; w.pose = STAIR_POSE[crew[f + 4]] || 'idle'; w.item = null;
+      w.dist = crew[f + 5]; w.spd = crew[f + 6];
+    }
     for (let i = k; i < W.length; i++) if (W[i].visible) { W[i].visible = false; W[i].owner = -1; }
     this.crowd.update(dt);
     this.crowd.render(dt);
+    // the stair crew's poles: on the two men's shoulders while they carry a block (with a short
+    // rope down to it), from the rear man's hands under its back edge while he levers it in
+    for (let p = 0; p < PAIRS && crewN; p++) {
+      const state = this.crewPairs[p * 3], si = this.crewPairs[p * 3 + 1], c = this.crewStones, o = si * STONE;
+      const a = W[crewBase + 2 * p], b = W[crewBase + 2 * p + 1];
+      if (state === 1) {
+        this.crowd.segment('pole', a.shoulder, b.shoulder);
+        if (si >= 0) { A.copy(a.shoulder).add(b.shoulder).multiplyScalar(0.5); B.set(c[o], c[o + 1] + c[o + 5] / 2, c[o + 2]); this.crowd.segment('rope', A, B); }
+      } else if (state === 2 && si >= 0) {
+        const r = W[crewBase + this.crewPairs[p * 3 + 2]];
+        B.set(c[o], c[o + 1] - c[o + 5] / 2 + 0.05, c[o + 2] - c[o + 6] / 2);
+        this.crowd.segment('pole', A.copy(r.handL).add(r.handR).multiplyScalar(0.5), B);
+      }
+    }
     // ropes from the sled's nose through each file of pullers, and lever poles
     k = 0;
     for (const g of order) {
@@ -256,6 +367,8 @@ export class Bubble {
         A.set(o[0] + fx * half + fz * spec.lat[j] * 0.5, o[1] + 0.25, o[2] + fz * half - fx * spec.lat[j] * 0.5);
         for (let r = 0; r < spec.ranks; r++) {
           const w = W[base + r * spec.files + j];
+          // (not to the front ranks that have stepped back beside the sled at the landing)
+          if ((w.pos.x - o[0]) * fx + (w.pos.z - o[2]) * fz < half) break;
           B.copy(w.handL).add(w.handR).multiplyScalar(0.5);
           this.crowd.segment('rope', A, B);
           A.copy(B);
