@@ -1327,9 +1327,9 @@ export function stonesAt(v, t, fn) {
 
 // ---- the crews setting the stones --------------------------------------------------------
 // Each stone a crew is moving from its landing to its place, or fitting there (the work entries
-// of stonesView), with the crew doing it: moving it, two men behind it on levers and one at
-// each side pushing; fitting it, two levering it into its joint, one kneeling to dress its
-// bed and one standing by. The model has the crews (P.set.crewsPerSector a sector) but not
+// of stonesView), or levering from the stock spot onto its pile, with the crew doing it:
+// moving it, two men behind it on levers and one at each side pushing; fitting it, two
+// levering it into its joint, one kneeling to dress its bed and one standing by. The model has the crews (P.set.crewsPerSector a sector) but not
 // their men: these are for the picture.
 //   out: SETTER numbers per man [x, y, z, yaw, pose (POSE), distance walked, speed];
 //   stones: [x, y, z, half width] per crew, for the levers; surf: courseSurface (where the men
@@ -1339,16 +1339,13 @@ export function settersAt(v, t, out, stones, surf, max = Infinity) {
   if (!v) return 0;
   const o = [0, 0, 0, 0, 0, 0, 0, 0];
   let n = 0;
-  v.work.forEach((W, wi) => {
-    if (n >= max || t < W.t0 || (W.held && t >= W.t0 + W.move)) return; // (a stone waiting beside a ramp opening: no crew)
-    const P = v.piles[W.pile];
-    stoneAt(v, [1, wi], t, o); // (and CS: where it started from)
-    const moving = t < W.t0 + W.move;
-    let dx = W.x - CS[0], dz = W.z - CS[2], d = Math.hypot(dx, dz);
-    if (d < 0.1) { dx = P.fx; dz = P.fz; d = 1; }
+  // a crew of four round the stone at o, going (dx, dz) from where it started d m away
+  // (moving: done of the way, at spd m/s; else fitting it)
+  const crew = (dx, dz, d, moving, done, spd, fx, fz) => {
+    if (d < 0.1) { dx = fx; dz = fz; d = 1; }
     dx /= d; dz /= d;
     const lx = -dz, lz = dx, h = o[3] / 2, bottom = o[1] - o[4] / 2;
-    const yawF = Math.atan2(dx, dz), spd = moving ? d / Math.max(1e-6, W.move) : 0, walked = moving ? d * smooth((t - W.t0) / W.move) : 0;
+    const yawF = Math.atan2(dx, dz), walked = moving ? d * done : 0;
     const men = moving
       ? [[-(h + 0.6), 0.45, POSE.LEVER, yawF], [-(h + 0.6), -0.45, POSE.LEVER, yawF], [-0.2, h + 0.5, POSE.PUSH, yawF], [-0.2, -(h + 0.5), POSE.PUSH, yawF]]
       : [[-(h + 0.6), 0.4, POSE.LEVER, yawF], [0, -(h + 0.6), POSE.LEVER, Math.atan2(lx, lz)], [0.1, h + 0.55, POSE.KNEEL, Math.atan2(-lx, -lz)], [h + 0.7, 0.3, POSE.REST, yawF + Math.PI]];
@@ -1357,10 +1354,34 @@ export function settersAt(v, t, out, stones, surf, max = Infinity) {
       const x = o[0] + dx * a + lx * b, z = o[2] + dz * a + lz * b;
       const inC = surf && Math.max(Math.abs(x), Math.abs(z)) < surf.hw;
       out[f] = x; out[f + 1] = inC ? surf.y0 + (setAt(surf, x, z) ? surf.h : 0) : bottom; out[f + 2] = z;
-      out[f + 3] = yaw; out[f + 4] = pose; out[f + 5] = walked; out[f + 6] = spd;
+      out[f + 3] = yaw; out[f + 4] = pose; out[f + 5] = walked; out[f + 6] = moving ? spd : 0;
     }
     stones[4 * n] = o[0]; stones[4 * n + 1] = bottom; stones[4 * n + 2] = o[2]; stones[4 * n + 3] = h;
     n++;
+  };
+  // stones taken from a pile, moved across the bed to their places and fitted there
+  v.work.forEach((W, wi) => {
+    if (n >= max || t < W.t0 || (W.held && t >= W.t0 + W.move)) return; // (a stone waiting beside a ramp opening: no crew)
+    const P = v.piles[W.pile];
+    stoneAt(v, [1, wi], t, o); // (and CS: where it started from)
+    const moving = t < W.t0 + W.move, dx = W.x - CS[0], dz = W.z - CS[2], d = Math.hypot(dx, dz);
+    crew(dx, dz, d, moving, smooth((t - W.t0) / W.move), d / Math.max(1e-6, W.move), P.fx, P.fz);
+  });
+  // stones just delivered, levered from the stock spot onto their place in a pile (the top
+  // ones of each pile: gTop / tTop)
+  v.piles.forEach((P, pi) => {
+    for (const kind of [0, 1]) {
+      const cnt = kind ? P.tn : P.gn, tops = kind ? P.tTop : P.gTop;
+      for (let k = 0; k < tops.length && k < cnt && n < max; k++) {
+        const rank = cnt - 1 - k, td = tops[k];
+        if (!(t >= td)) continue;
+        pileSlot(P, kind, rank, SA, t);
+        const dx = SA[0] - P.x, dz = SA[2] - P.z, d = Math.hypot(dx, dz), T = Math.max(1, d / PILE_V);
+        if (t >= td + T) continue;
+        stoneAt(v, [0, pi, kind, rank, td], t, o);
+        crew(dx, dz, d, true, smooth((t - td) / T), d / T, P.fx, P.fz);
+      }
+    }
   });
   return n;
 }

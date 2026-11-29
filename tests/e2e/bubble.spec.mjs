@@ -182,7 +182,9 @@ test('the crews setting stones are drawn round the stones they move and fit', as
   }, t);
   console.log(JSON.stringify(r));
   expect(r.crews, 'stones being moved or fitted').toBeGreaterThan(0);
-  expect(r.men, 'four men to a crew').toBe(4 * r.crews);
+  // (and a crew for each stone just delivered being levered onto its pile)
+  expect(r.men % 4, 'four men to a crew').toBe(0);
+  expect(r.men, 'a crew for every stone being moved or fitted').toBeGreaterThanOrEqual(4 * r.crews);
   expect(r.near, 'articulated near the camera').toBeGreaterThan(0);
   expect(r.off, 'standing on the course').toBe(0);
   expect(r.far, 'beside their stone').toBe(0);
