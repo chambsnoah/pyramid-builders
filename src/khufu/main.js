@@ -208,10 +208,11 @@ let pov = null; // { g, j, yaw, look: [yaw, pitch] offsets, speed, playing }
 const povAt = new THREE.Vector3();
 function setPov(on) {
   if (on && !pov) {
+    // (only with gangs to see through: otherwise nothing changes)
+    const g = timeline.ready && bubble.visible ? bubble.nearestGang(walker.enabled ? walker.pos : orbit.target) : -1;
+    if (g < 0) return;
     if (walker.enabled) setWalk(false);
     if (follow >= 0) setFollow(false);
-    const g = bubble.nearestGang(orbit.target);
-    if (g < 0 || !timeline.ready) return;
     zoomTo = null;
     pov = { g, j: frontMan(g), yaw: null, look: [0, 0], speed: timeline.speedIdx, playing: timeline.playing };
     bubble.hideMan = [g, pov.j];
@@ -229,6 +230,7 @@ function setPov(on) {
     orbit.enabled = true;
   }
   $('eyes').classList.toggle('on', !!pov);
+  $('eyes').setAttribute('aria-pressed', pov ? 'true' : 'false');
 }
 $('eyes').onclick = () => setPov(!pov);
 // the man of gang g farthest ahead of its sled (nothing but the way ahead in front of him)
@@ -240,13 +242,19 @@ function frontMan(g) {
   for (let j = 0, f = SLED; f + FIG <= o.length; j++, f += FIG) { const d = (o[f] - o[0]) * fx + (o[f + 2] - o[2]) * fz; if (d > bd) { bd = d; best = j; } }
   return best;
 }
+// before the bubble places the gangs, each frame: a levy gang going home hands over to the
+// nearest working gang's front man (hidden in the same frame); with the gangs no longer drawn
+// (the build done), the camera is handed back
+function povHandoff() {
+  if (!timeline.ready) return;
+  if (!bubble.visible) { setPov(false); return; }
+  if (!bubble.trips[pov.g]?.away) return;
+  const g = bubble.nearestGang(povAt);
+  if (g < 0) { setPov(false); return; }
+  pov.g = g; pov.j = frontMan(g); pov.yaw = null; bubble.hideMan = [g, pov.j];
+}
 // the camera at his eyes, each frame (after the bubble has placed him)
 function povStep(dt) {
-  if (bubble.trips[pov.g]?.away) { // (a levy gang going home: the nearest working gang's man)
-    const g = bubble.nearestGang(povAt);
-    if (g < 0) { setPov(false); return; }
-    pov.g = g; pov.j = frontMan(g); bubble.hideMan = [g, pov.j];
-  }
   const o = bubble.bufs[pov.g];
   if (!o) return;
   const f = SLED + pov.j * FIG;
@@ -652,6 +660,7 @@ function frame() {
   if (tour.active) tour.update(dt); else timeline.tick(dt);
   if (timeline.ready) working.frame(timeline.t); // (stones at the landings and on their way)
   // (with the gangs hidden once the build is done, the bubble still draws the stair's crew)
+  if (pov) povHandoff();
   if (timeline.ready && !(tour.active && tour.drewBubble)) bubble.update(timeline.t, camera, dt, bubble.visible);
   // the tunnel's cut and its drawn face, diggers and plugs from the same time sample
   if (timeline.ready) { const tn = works.update(timeline.t, walker.enabled, camera); if (tn) { tunnelNow = tn; applyReveal(); } }
@@ -663,7 +672,7 @@ function frame() {
     camera.position.add(d); orbit.target.add(d); followAt.copy(followNow);
   }
   zoomStep();
-  if (pov && timeline.ready) povStep(dt);
+  if (pov && timeline.ready) povStep(dt); // (pov: still there after povHandoff)
   else if (walker.enabled) walker.update(dt); else if (!tour.active) {
     orbit.update();
     // zooming toward the mouse can carry the pivot below the plateau; keep it on the ground

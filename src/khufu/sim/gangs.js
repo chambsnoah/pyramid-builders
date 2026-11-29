@@ -1262,13 +1262,19 @@ function inOpening(P, x, z, r) {
   return false;
 }
 const SA = [0, 0, 0];
+// a stone delivered at td, levered from the stock spot to its place (x, y, z) on the pile: where
+// it is at time t (out); returns how long the levering takes
+export function fromSpot(P, x, y, z, td, t, out) {
+  const d = Math.hypot(x - P.x, z - P.z), T = Math.max(1, d / PILE_V), k = smooth((t - td) / T);
+  const sy = P.sy ?? P.y + P.sh / 2; // (the spot: on the bed below, for the next course, where that is not laid yet)
+  out[0] = P.x + (x - P.x) * k; out[1] = sy + (y - sy) * k; out[2] = P.z + (z - P.z) * k;
+  return T;
+}
 // where a pile stone delivered at td, resting at `rank`, is at time t (levered from the spot);
 // returns the time it comes to rest
 function pileAt(P, kind, rank, td, t, out) {
   pileSlot(P, kind, rank, SA, t);
-  const d = Math.hypot(SA[0] - P.x, SA[2] - P.z), T = Math.max(1, d / PILE_V), k = smooth((t - td) / T);
-  const sy = P.sy ?? P.y + P.sh / 2; // (the spot: on the bed below, for the next course, where that is not laid yet)
-  out[0] = P.x + (SA[0] - P.x) * k; out[1] = sy + (SA[1] - sy) * k; out[2] = P.z + (SA[2] - P.z) * k;
+  const T = fromSpot(P, SA[0], SA[1], SA[2], td, t, out);
   // (still until the next view, or until a lift under way ends)
   const lift = kind ? P.tLift : P.gLift, l = lift && 2 * rank + 1 < lift.length ? P.t + lift[2 * rank] + lift[2 * rank + 1] : -Infinity;
   return Math.max(td + T, Number.isFinite(l) ? l : -Infinity);
@@ -1334,7 +1340,7 @@ export function settersAt(v, t, out, stones, surf, max = Infinity) {
   const o = [0, 0, 0, 0, 0, 0, 0, 0];
   let n = 0;
   v.work.forEach((W, wi) => {
-    if (W.held || n >= max || t < W.t0) return;
+    if (n >= max || t < W.t0 || (W.held && t >= W.t0 + W.move)) return; // (a stone waiting beside a ramp opening: no crew)
     const P = v.piles[W.pile];
     stoneAt(v, [1, wi], t, o); // (and CS: where it started from)
     const moving = t < W.t0 + W.move;

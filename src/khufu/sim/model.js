@@ -170,6 +170,9 @@ export function createModel(overrides = {}) {
       // (each [Giza claims, Tura claims, the stones still being moved to their places]: see
       // placedBelow), or -1, beside each stone in the piles.
       gPileB: p.sectors.map(() => []), tPileB: p.sectors.map(() => []), below: [],
+      // stones set whose place in the pile is still needed: one taken from above them before
+      // them is still on its way (so its place there can be worked out after a seek)
+      workDone: p.sectors.map(() => []),
       setLeft: p.sectors.reduce((a, s) => a + s.giza.length + s.tura.length, 0),
     };
     rt.gFree = rt.gTot.reduce((a, b) => a + b, 0); rt.tFree = rt.tTot.reduce((a, b) => a + b, 0);
@@ -362,7 +365,11 @@ export function createModel(overrides = {}) {
     const c = Math.floor(a / SEC_BITS), s = a % SEC_BITS, kind = b >>> 24, i = b & 0xffffff;
     const rt = S.rt[c], p = plan(c), sec = p.sectors[s];
     rt.busy[s]--; rt.setLeft--;
-    rt.work[s] = rt.work[s].filter((w) => w[0] !== kind || w[1] !== i);
+    const done = rt.work[s].find((w) => w[0] === kind && w[1] === i);
+    rt.work[s] = rt.work[s].filter((w) => w !== done);
+    // (for drawing: kept while a stone taken from above it, before it, is still on its way)
+    if (done) rt.workDone[s].push(done);
+    rt.workDone[s] = rt.workDone[s].filter((e) => rt.work[s].some((w) => w[0] === e[0] && w[5] > e[5] && w[2] <= e[2]));
     if (kind === 0) rt.gSet[s]++; else rt.tSet[s]++;
     credit(p.elem[kind === 0 ? sec.giza[i] : sec.tura[i]]);
     blockSet();

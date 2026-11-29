@@ -169,7 +169,11 @@ test('the crews setting stones are drawn round the stones they move and fit', as
     let off = 0, far = 0;
     for (let i = 0; i < n; i++) {
       const f = i * 7, y = SM[f + 1], x = SM[f], z = SM[f + 2];
-      if (Math.max(Math.abs(x), Math.abs(z)) < s.hw && Math.abs(y - s.y0) > 0.01 && Math.abs(y - s.y0 - s.h) > 0.01) off++;
+      // (on the course: on the stone set under his feet, else on its bed)
+      if (Math.max(Math.abs(x), Math.abs(z)) < s.hw) {
+        const ii = Math.floor((x + s.hw) / s.cell), kk = Math.floor((z + s.hw) / s.cell), laid = s.set[kk * s.n + ii] === 1;
+        if (Math.abs(y - (laid ? s.y0 + s.h : s.y0)) > 0.01) off++;
+      }
       // (each man within 2 m of his crew's stone)
       const c = Math.floor(i / 4), d = Math.hypot(x - B.setSt[4 * c], z - B.setSt[4 * c + 2]);
       if (d > 2 + B.setSt[4 * c + 3]) far++;
@@ -199,18 +203,21 @@ test('Eyes sees through a worker and plays at 1 min/s', async () => {
     await frames(20);
     const p = K.pov, o = B.bufs[p.g], f = K.SLED + p.j * K.FIG;
     const W = B.crowd.workers, me = W.find((w) => w.owner === p.g * 1000 + p.j);
-    const out = { on: !!p, speed: K.timeline.speedIdx, label: document.getElementById('speed').textContent, playing: K.timeline.playing, eye: K.camera.position.toArray(), man: [o[f], o[f + 1], o[f + 2]], shown: me ? me.visible : false, button: document.getElementById('eyes').classList.contains('on') };
+    const btn = document.getElementById('eyes');
+    const out = { on: !!p, speed: K.timeline.speedIdx, label: document.getElementById('speed').textContent, playing: K.timeline.playing, eye: K.camera.position.toArray(), man: [o[f], o[f + 1], o[f + 2]], found: !!me, shown: me ? me.visible : null, button: btn.classList.contains('on'), pressed: btn.getAttribute('aria-pressed') };
     K.setPov(false);
-    out.after = { on: !!K.pov, speed: K.timeline.speedIdx, playing: K.timeline.playing };
+    out.after = { on: !!K.pov, speed: K.timeline.speedIdx, playing: K.timeline.playing, pressed: btn.getAttribute('aria-pressed') };
     K.hold = true;
     return out;
   });
   console.log(JSON.stringify(r));
   expect(r.on && r.button).toBe(true);
+  expect(r.pressed, 'the button says it is on').toBe('true');
   expect(r.label).toBe('1 min/s');
   expect(r.playing).toBe(true);
   expect(Math.hypot(r.eye[0] - r.man[0], r.eye[2] - r.man[2]), 'at his place').toBeLessThan(0.05);
   expect(r.eye[1] - r.man[1], 'at his eyes').toBeCloseTo(1.6, 2);
+  expect(r.found, 'his figure among the articulated workers').toBe(true);
   expect(r.shown, 'his own figure not drawn').toBe(false);
-  expect(r.after).toEqual({ on: false, ...before });
+  expect(r.after).toEqual({ on: false, ...before, pressed: 'false' });
 });

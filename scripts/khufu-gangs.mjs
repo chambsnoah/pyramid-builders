@@ -283,7 +283,7 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
 {
   const surfOf = (sim) => (View.courseSurfaceOf ? View.courseSurfaceOf(sim) : null);
   const open = Gangs.rampOpening || (() => false); // (stones left out where a ramp arrives)
-  const n = { people: 0, pairs: 0, sled: 0, stone: 0, air: 0, under: 0, corner: 0, sledAir: 0, lying: 0, stoneAir: 0, nextAir: 0 };
+  const n = { people: 0, pairs: 0, sled: 0, stone: 0, air: 0, under: 0, corner: 0, sledAir: 0, lying: 0, stoneAir: 0, nextAir: 0, nextUnder: 0 };
   const eg = {};
   const note = (k, msg) => { n[k]++; if (!eg[k]) eg[k] = msg; };
   const buf = new Float32Array(SLED + 200 * FIG);
@@ -393,12 +393,23 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
       // it is laid, else on its bed: counted apart)
       const next = e[0] === 0 && v.piles[e[1]].ci !== sim.state.cur;
       n.lying++;
-      if (bottom > sp + 0.15) note(next ? 'nextAir' : 'stoneAir', `a stone lying at a landing${next ? ', for the next course,' : ''} ${(bottom - sp).toFixed(2)} m in the air at day ${day} (${x.toFixed(1)}, ${z.toFixed(1)})`);
+      if (next && L) {
+        // (on this course's stones where one is set under any of its corners, else on its bed:
+        // neither above that nor sunk into it. Set: claimed, and arrived as drawn)
+        const r = v.piles[e[1]].sw / 2 - 0.05;
+        let laid = false;
+        for (const dx of [-r, r]) for (const dz of [-r, r]) { const c = cellAt(x + dx, z + dz); if (c && set[c[1] * L.n + c[0]]) laid = true; }
+        const want = laid ? L.y0 + L.h : L.y0;
+        if (bottom > want + 0.15) note('nextAir', `a stone lying at a landing, for the next course, ${(bottom - want).toFixed(2)} m in the air at day ${day} (${x.toFixed(1)}, ${z.toFixed(1)})`);
+        if (bottom < want - 0.15) note('nextUnder', `a stone lying at a landing, for the next course, ${(want - bottom).toFixed(2)} m down in the course below at day ${day} (${x.toFixed(1)}, ${z.toFixed(1)})`);
+        continue;
+      }
+      if (bottom > sp + 0.15) note('stoneAir', `a stone lying at a landing ${(bottom - sp).toFixed(2)} m in the air at day ${day} (${x.toFixed(1)}, ${z.toFixed(1)})`);
     } }
   }
-  console.log(`  sleds in the air: ${n.sledAir}; stones lying at the landings: ${n.lying}, ${n.stoneAir} of them in the air (and ${n.nextAir} for the next course over a stone of this one not yet set)`);
+  console.log(`  sleds in the air: ${n.sledAir}; stones lying at the landings: ${n.lying}, ${n.stoneAir} of them in the air (and for the next course ${n.nextAir} in the air, ${n.nextUnder} sunk into this one)`);
   console.log(`  ${n.people} people placed at 60 moments: ${n.pairs} pairs of people of two gangs in one spot (${n.corner} at a switchback), ${n.sled} in another gang's sled, ${n.stone} in a stone already set, ${n.air} in the air, ${n.under} in the ground`);
-  for (const k of ['pairs', 'sled', 'stone', 'air', 'under', 'corner', 'sledAir', 'stoneAir', 'nextAir']) if (eg[k]) console.log(`    e.g. ${eg[k]}`);
+  for (const k of ['pairs', 'sled', 'stone', 'air', 'under', 'corner', 'sledAir', 'stoneAir', 'nextAir', 'nextUnder']) if (eg[k]) console.log(`    e.g. ${eg[k]}`);
   // (the model lets gangs catch up and two may cross where a yard's aisle meets its avenue, or
   // reach a ramp head side by side: a few such moments remain. The spiral and the internal ramp
   // have a single lane for every gang, and at the foot of it the queue keeps a place one gang
@@ -412,7 +423,7 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
   check(n.air + n.under <= n.people * 1e-3, `people stand on the ground, the ramps and the stones (${n.air} in the air, ${n.under} in the ground: at most 0.1 %)`);
   check(n.sledAir <= 40, `sleds stand on the ground, the ramps and the stones (${n.sledAir} in the air, at most 40)`);
   check(n.lying > 100 && n.stoneAir === 0, `stones lying at the landings of the course being laid lie on its bed (${n.stoneAir} of ${n.lying} in the air)`);
-  check(n.nextAir === 0, `stones lying for the next course lie on this one where it is laid, else on its bed (${n.nextAir} in the air)`);
+  check(n.nextAir === 0 && n.nextUnder === 0, `stones lying for the next course lie on this one where it is laid, else on its bed (${n.nextAir} in the air, ${n.nextUnder} sunk into it)`);
 }
 
 // On the zigzags: nobody inside a flight or a switchback landing, as drawn. (Each piece is
