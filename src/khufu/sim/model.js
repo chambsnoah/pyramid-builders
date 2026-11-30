@@ -162,8 +162,17 @@ export function createModel(overrides = {}) {
       // For drawing only (no event reads them, and they are not in hash()): when each stone
       // lying at a landing was delivered (one stack per sector and kind: a crew takes the one
       // on top), and the stones a crew is moving from the landing to their place:
-      // [kind, claim index, claimed, set, moving time, place in the pile, delivered].
+      // [kind, claim index, claimed, set, moving time, place in the pile, delivered, its record
+      // in `below` as it lay in the pile].
       gPile: p.sectors.map(() => []), tPile: p.sectors.map(() => []), work: p.sectors.map(() => []),
+      // A stone for this course delivered while the course below is still being laid lies on
+      // what of that course is in place: which of its stones were, as an index into `below`
+      // (each [Giza claims, Tura claims, the stones still being moved to their places]: see
+      // placedBelow), or -1, beside each stone in the piles.
+      gPileB: p.sectors.map(() => []), tPileB: p.sectors.map(() => []), below: [],
+      // stones set whose place in the pile is still needed: one taken from above them before
+      // them is still on its way (so its place there can be worked out after a seek)
+      workDone: p.sectors.map(() => []),
       setLeft: p.sectors.reduce((a, s) => a + s.giza.length + s.tura.length, 0),
     };
     rt.gFree = rt.gTot.reduce((a, b) => a + b, 0); rt.tFree = rt.tTot.reduce((a, b) => a + b, 0);
@@ -292,10 +301,24 @@ export function createModel(overrides = {}) {
     push(S.Q, entry + unload, UNLOADED, g);
   }
 
+  // For drawing only: which stones of the course being laid are in place now (claimed, and not
+  // still on their way to their places), recorded on rt (the next course's runtime) when a
+  // stone for it is delivered; returns the record's index (the last one again if unchanged).
+  function placedBelow(rt) {
+    const cur = S.rt[S.cur];
+    if (!cur) return -1;
+    const moving = cur.work.flatMap((list, s) => list.filter((w) => w[2] + w[4] > S.t).map((w) => [s, w[0], w[1]]));
+    const last = rt.below[rt.below.length - 1];
+    const same = last && last[0].every((v, i) => v === cur.gClaim[i]) && last[1].every((v, i) => v === cur.tClaim[i]) && last[2].length === moving.length && last[2].every((m, i) => m[0] === moving[i][0] && m[1] === moving[i][1] && m[2] === moving[i][2]);
+    if (!same) rt.below.push([Array.from(cur.gClaim), Array.from(cur.tClaim), moving]);
+    return rt.below.length - 1;
+  }
+
   function unloaded(g) {
     const G = S.gang, c = G.course[g], s = G.sector[g], tb = g * NT;
     const rt = S.rt[c], p = plan(c), sec = p.sectors[s];
-    if (G.kind[g] === GIZA) { rt.gStock[s]++; rt.gPile[s].push(S.t); } else { rt.tStock[s]++; rt.tPile[s].push(S.t); }
+    const b = c !== S.cur ? placedBelow(rt) : -1; // (for drawing)
+    if (G.kind[g] === GIZA) { rt.gStock[s]++; rt.gPile[s].push(S.t); rt.gPileB[s].push(b); } else { rt.tStock[s]++; rt.tPile[s].push(S.t); rt.tPileB[s].push(b); }
     trySet(c, s);
     const back = sec.top + p.rampLen[sec.route] + (G.kind[g] === GIZA ? p.road.q : p.road.h)[sec.route];
     G.task[g] = TASK.RETURNING;
@@ -333,7 +356,8 @@ export function createModel(overrides = {}) {
       push(S.Q, S.t + dur, SET_DONE, c * SEC_BITS + s, (kind << 24) | i);
       // (for drawing: levered across the bed first, then fitted)
       const pile = kind === 0 ? rt.gPile[s] : rt.tPile[s], td = pile.length ? pile.pop() : S.t;
-      rt.work[s].push([kind, i, S.t, S.t + dur, (dur * move) / (fit + move), pile.length, td]);
+      const pb = (kind === 0 ? rt.gPileB[s] : rt.tPileB[s]).pop() ?? -1;
+      rt.work[s].push([kind, i, S.t, S.t + dur, (dur * move) / (fit + move), pile.length, td, pb]);
     }
   }
 
@@ -341,7 +365,11 @@ export function createModel(overrides = {}) {
     const c = Math.floor(a / SEC_BITS), s = a % SEC_BITS, kind = b >>> 24, i = b & 0xffffff;
     const rt = S.rt[c], p = plan(c), sec = p.sectors[s];
     rt.busy[s]--; rt.setLeft--;
-    rt.work[s] = rt.work[s].filter((w) => w[0] !== kind || w[1] !== i);
+    const done = rt.work[s].find((w) => w[0] === kind && w[1] === i);
+    rt.work[s] = rt.work[s].filter((w) => w !== done);
+    // (for drawing: kept while a stone taken from above it, before it, is still on its way)
+    if (done) rt.workDone[s].push(done);
+    rt.workDone[s] = rt.workDone[s].filter((e) => rt.work[s].some((w) => w[0] === e[0] && w[5] > e[5] && w[2] <= e[2]));
     if (kind === 0) rt.gSet[s]++; else rt.tSet[s]++;
     credit(p.elem[kind === 0 ? sec.giza[i] : sec.tura[i]]);
     blockSet();

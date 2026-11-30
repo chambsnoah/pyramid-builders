@@ -9,7 +9,9 @@
 // Gangs join the bubble nearest first and leave it only beyond NEAR_OUT m, so one walking
 // along the edge does not flicker between the two.
 // After the capstone, with the gangs gone, it draws the crew building the access stair the same
-// way: pairs of men carrying blocks up it on poles, and an overseer (sim/stair.js).
+// way: pairs of men carrying blocks up it on poles, and an overseer (sim/stair.js). And the
+// crews setting stones on the course being laid, four men to a stone (settersAt() in
+// sim/gangs.js).
 // It also draws the ramps as the gangs walk on them: the straight ramps against the middle
 // of each face and the zigzag ledge above switchY, or the theory's own paths: the spiral
 // ledges round the faces, or the floor of the internal ramp inside the masonry
@@ -18,7 +20,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Crowd } from '../workers.js';
 import { buildTextures as buildAssetTextures, buildMaterials, buildGeometries } from '../assets.js';
-import { figures, crewSpec, courseSurface, ACT, POSE, SLED, FIG } from './sim/gangs.js';
+import { figures, crewSpec, courseSurface, zigFloorAt, settersAt, SETTERS, SETTER, ACT, POSE, SLED, FIG } from './sim/gangs.js';
 import { FACES } from './sim/ramps/straightZigzag.js';
 import { TAN, HALF } from './data.js';
 import { FIGURE } from './sim/works.js';
@@ -35,6 +37,7 @@ const STAIR_POSE = ['rest', 'idle', 'carryShoulder', 'lever', 'kneel', 'point'];
 const STAIR_LEAN = [0, 0, 0.05, 0.3, 0.35, 0];
 const STAIR_COLOR = new THREE.Color(0xf2e6cc); // (the stair's stone, monument.js)
 const STAIR_KEY = 1e9; // crowd owner keys of the stair crew (gangs use g·1000 + j)
+const SET_KEY = 2e9, MAX_SET = 240; // the crews setting stones on the course: owner keys, most drawn
 
 // a sled 1 m wide and 1 m long (scaled per gang), 0.22 m high: two runners and crossbars
 function sledGeometry() {
@@ -65,6 +68,7 @@ export class Bubble {
     // the crew building the access stair (setStair): men, what each pair does, the blocks they carry
     this.stairW = null; this.gangsEnd = Infinity; this.crew = new Float32Array(CREW * SFIG); this.crewPairs = new Int16Array(PAIRS * 3);
     this.crewStones = new Float32Array(PAIRS * STONE); this.crewN = 0; this.crewNear = false;
+    this.stonesV = null; this.setMen = new Float32Array(MAX_SET * SETTERS * SETTER); this.setSt = new Float32Array(MAX_SET * 4); this.setNear = [];
     this.info = { gangs: 0, near: 0, workers: 0, far: 0, ms: 0 };
 
     this.sleds = new THREE.InstancedMesh(sledGeometry(), new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 0.9 }), 256);
@@ -104,6 +108,9 @@ export class Bubble {
     if (sig !== this.surfSig) { this.surfSig = sig; this.surf = sig ? courseSurface(L, { ...c, t }) : null; }
     return this.surf;
   }
+  // the stones lying at the landings and being set (stonesView() in sim/view.js): for the crews
+  // setting them
+  setStones(v) { this.stonesV = v; }
   // the gangs shown or not (not once the build is done); the stair crew is drawn either way
   setVisible(on) {
     this.visible = on;
@@ -149,7 +156,7 @@ export class Bubble {
         for (let k = 0; k < 3; k++) quad(s0[k], s1[k], s1[k + 1], s0[k + 1]);
       }
     }
-    // the zigzag (or a spiral ledge): a ledge zw wide along the path, with its outer side
+    // a theory's own ledge (the spiral): a ledge zw wide along the path, with its outer side
     // built down to the face; the internal ramp: just its floor, a slab inside the masonry
     const ledge = (p, w, inside) => {
       const h = w / 2, done = []; // (the flights already drawn, below this one)
@@ -205,7 +212,29 @@ export class Bubble {
         }
       }
     };
-    if (r.zig) r.zig.forEach((p) => ledge(p, r.zw, false));
+    // the zigzag: its flights and switchback landings (zigPieces() in sim/gangs.js), each
+    // built down to the face, or to the top of the piece under it
+    if (r.zig) {
+      const all = r.zig.flat(), floorAt = (o) => zigFloorAt(all, o[0], o[1], o[2]);
+      for (const q of all) {
+        const c = [0, 1, 2, 3].map((k) => [q[3 * k], q[3 * k + 1], q[3 * k + 2]]);
+        const mx = (c[0][0] + c[1][0] + c[2][0] + c[3][0]) / 4, mz = (c[0][2] + c[1][2] + c[2][2] + c[3][2]) / 4;
+        quad(c[0], c[1], c[2], c[3]);
+        // (underneath, closed where it stands clear of a ledge below)
+        const f = c.map((q) => [q[0], floorAt(q), q[2]]);
+        quad(f[0], f[1], f[2], f[3], [0, -1, 0]);
+        for (let k = 0; k < 4; k++) {
+          const a = c[k], b = c[(k + 1) % 4], out = [(a[0] + b[0]) / 2 - mx, 0, (a[2] + b[2]) / 2 - mz];
+          const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[2] - a[2]) / 2));
+          let q0 = a, d0 = [a[0], floorAt(a), a[2]];
+          for (let j = 1; j <= n; j++) {
+            const q1 = [a[0] + (b[0] - a[0]) * (j / n), a[1] + (b[1] - a[1]) * (j / n), a[2] + (b[2] - a[2]) * (j / n)], d1 = [q1[0], floorAt(q1), q1[2]];
+            quad(q0, q1, d1, d0, out);
+            q0 = q1; d0 = d1;
+          }
+        }
+      }
+    }
     if (r.ledges) r.ledges.forEach((p) => ledge(p, r.lw, r.inside));
     if (!pos.length) return;
     const g = new THREE.BufferGeometry();
@@ -270,6 +299,20 @@ export class Bubble {
       M4.compose(V.set(crew[f], crew[f + 1] - (pose === SPOSE.KNEEL ? 0.4 : 0), crew[f + 2]), Q, SC.set(1, 1, 1));
       F.setMatrixAt(nfar++, M4);
     }
+    // the crews setting stones on the course: near, articulated (with the gangs, in the budget);
+    // farther, simple figures
+    const SM = this.setMen, SS = this.setSt, nset = gangs ? settersAt(this.stonesV, t, SM, SS, surf, MAX_SET) : 0, setNear = [];
+    for (let c = 0; c < nset; c++) {
+      const d = Math.hypot(SS[4 * c] - cx, SS[4 * c + 1] - cy, SS[4 * c + 2] - cz);
+      if (d < NEAR) { setNear.push([d, c]); continue; }
+      if (d < FAR) for (let j = 0; j < SETTERS && nfar < F.instanceMatrix.count; j++) {
+        const f = (c * SETTERS + j) * SETTER, pose = SM[f + 4];
+        E3.set(pose === POSE.PUSH ? 0.55 : pose === POSE.LEVER ? 0.3 : 0, SM[f + 3], 0); Q.setFromEuler(E3);
+        M4.compose(V.set(SM[f], SM[f + 1] - (pose === POSE.KNEEL ? 0.4 : 0), SM[f + 2]), Q, SC.set(1, 1, 1));
+        F.setMatrixAt(nfar++, M4);
+      }
+    }
+    setNear.sort((a, b) => a[0] - b[0]);
     S.count = ns; St.count = nst;
     S.instanceMatrix.needsUpdate = true; St.instanceMatrix.needsUpdate = true; if (St.instanceColor) St.instanceColor.needsUpdate = true;
 
@@ -286,12 +329,22 @@ export class Bubble {
       inside.add(g); used += n;
     }
     this.inside = inside;
-    F.count = nfar; F.instanceMatrix.needsUpdate = true;
 
-    const crewNear = this.crewNear && used + cr.men <= BUDGET;
-    if ((inside.size || crewNear) && !this.crowd) this.makeCrowd();
+    const crewNear = this.crewNear && used + cr.men <= BUDGET, gangWorkers = used;
+    if (crewNear) used += cr.men;
+    // (setting crews over the budget: simple figures)
+    this.setNear = [];
+    for (const [, c] of setNear) {
+      if (used + SETTERS <= BUDGET) { this.setNear.push(c); used += SETTERS; continue; }
+      for (let j = 0; j < SETTERS && nfar < F.instanceMatrix.count; j++) {
+        const f = (c * SETTERS + j) * SETTER;
+        E3.set(0, SM[f + 3], 0); Q.setFromEuler(E3); M4.compose(V.set(SM[f], SM[f + 1], SM[f + 2]), Q, SC.set(1, 1, 1)); F.setMatrixAt(nfar++, M4);
+      }
+    }
+    F.count = nfar; F.instanceMatrix.needsUpdate = true;
+    if ((inside.size || crewNear || this.setNear.length) && !this.crowd) this.makeCrowd();
     if (this.crowd) this.drawCrowd(inside, dt, crewNear ? cr.men : 0);
-    this.info = { gangs: this.trips.filter(Boolean).length, people, near: inside.size, workers: used, far: nfar, stairCrew: cr.men, stairNear: crewNear, t, ms: performance.now() - t0 };
+    this.info = { gangs: this.trips.filter(Boolean).length, people, near: inside.size, workers: gangWorkers, far: nfar, stairCrew: cr.men, stairNear: crewNear, setters: nset * SETTERS, settersNear: this.setNear.length * SETTERS, t, ms: performance.now() - t0 };
   }
 
   // the n people of one gang (figures() output o) as simple figures from instance `at` on;
@@ -317,7 +370,7 @@ export class Bubble {
       for (let j = 0; j < spec.n; j++) {
         const w = W[k++], f = SLED + j * FIG, key = g * 1000 + j;
         if (w.owner !== key) { w.owner = key; w.ang = null; w.act = (j * 0.37) % 6; }
-        w.visible = true;
+        w.visible = !(this.hideMan && this.hideMan[0] === g && this.hideMan[1] === j); // (the man the camera sees through)
         w.pos.set(o[f], o[f + 1], o[f + 2]);
         w.yaw = o[f + 3];
         const pose = o[f + 4];
@@ -337,6 +390,16 @@ export class Bubble {
       w.yaw = crew[f + 3]; w.pose = STAIR_POSE[crew[f + 4]] || 'idle'; w.item = null;
       w.dist = crew[f + 5]; w.spd = crew[f + 6];
     }
+    // the crews setting stones near the camera
+    const setBase = k, SM = this.setMen;
+    for (const c of this.setNear) for (let j = 0; j < SETTERS; j++) {
+      const w = W[k++], f = (c * SETTERS + j) * SETTER, key = SET_KEY + c * SETTERS + j;
+      if (w.owner !== key) { w.owner = key; w.ang = null; w.act = (j * 0.37) % 6; }
+      w.visible = true;
+      w.pos.set(SM[f], SM[f + 1], SM[f + 2]);
+      w.yaw = SM[f + 3]; w.pose = CROWD_POSE[SM[f + 4]] || 'idle'; w.item = null;
+      w.dist = SM[f + 5]; w.spd = SM[f + 6];
+    }
     for (let i = k; i < W.length; i++) if (W[i].visible) { W[i].visible = false; W[i].owner = -1; }
     this.crowd.update(dt);
     this.crowd.render(dt);
@@ -354,6 +417,17 @@ export class Bubble {
         this.crowd.segment('pole', A.copy(r.handL).add(r.handR).multiplyScalar(0.5), B);
       }
     }
+    // the setters' levers: from a man's hands to the foot of the stone's side nearest him
+    this.setNear.forEach((c, i) => {
+      const SS = this.setSt, x = SS[4 * c], y = SS[4 * c + 1], z = SS[4 * c + 2], h = SS[4 * c + 3];
+      for (let j = 0; j < SETTERS; j++) {
+        const w = W[setBase + i * SETTERS + j];
+        if (w.pose !== 'lever') continue;
+        const dx = w.pos.x - x, dz = w.pos.z - z, d = Math.hypot(dx, dz) || 1;
+        B.set(x + (dx / d) * h, y + 0.08, z + (dz / d) * h);
+        this.crowd.segment('pole', A.copy(w.handL).add(w.handR).multiplyScalar(0.5), B);
+      }
+    });
     // ropes from the sled's nose through each file of pullers, and lever poles
     k = 0;
     for (const g of order) {
