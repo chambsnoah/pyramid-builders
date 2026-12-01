@@ -20,7 +20,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Crowd } from '../workers.js';
 import { buildTextures as buildAssetTextures, buildMaterials, buildGeometries } from '../assets.js';
-import { figures, crewSpec, courseSurface, zigFloorAt, settersAt, SETTERS, SETTER, ACT, POSE, SLED, FIG } from './sim/gangs.js';
+import { figures, crewSpec, courseSurface, zigFloorAt, settersAt, liftCrews, SETTERS, SETTER, ACT, POSE, SLED, FIG } from './sim/gangs.js';
 import { FACES } from './sim/ramps/straightZigzag.js';
 import { TAN, HALF } from './data.js';
 import { FIGURE } from './sim/works.js';
@@ -37,7 +37,7 @@ const STAIR_POSE = ['rest', 'idle', 'carryShoulder', 'lever', 'kneel', 'point'];
 const STAIR_LEAN = [0, 0, 0.05, 0.3, 0.35, 0];
 const STAIR_COLOR = new THREE.Color(0xf2e6cc); // (the stair's stone, monument.js)
 const STAIR_KEY = 1e9; // crowd owner keys of the stair crew (gangs use g·1000 + j)
-const SET_KEY = 2e9, MAX_SET = 240; // the crews setting stones on the course: owner keys, most drawn
+const SET_KEY = 2e9, MAX_SET = 240, MAX_LIFT = 80; // the crews setting stones on the course: owner keys, most drawn
 
 // a sled 1 m wide and 1 m long (scaled per gang), 0.22 m high: two runners and crossbars
 function sledGeometry() {
@@ -68,7 +68,7 @@ export class Bubble {
     // the crew building the access stair (setStair): men, what each pair does, the blocks they carry
     this.stairW = null; this.gangsEnd = Infinity; this.crew = new Float32Array(CREW * SFIG); this.crewPairs = new Int16Array(PAIRS * 3);
     this.crewStones = new Float32Array(PAIRS * STONE); this.crewN = 0; this.crewNear = false;
-    this.stonesV = null; this.setMen = new Float32Array(MAX_SET * SETTERS * SETTER); this.setSt = new Float32Array(MAX_SET * 4); this.setNear = [];
+    this.stonesV = null; this.setMen = new Float32Array((MAX_SET + MAX_LIFT) * SETTERS * SETTER); this.setSt = new Float32Array((MAX_SET + MAX_LIFT) * 4); this.setNear = [];
     this.info = { gangs: 0, near: 0, workers: 0, far: 0, ms: 0 };
 
     this.sleds = new THREE.InstancedMesh(sledGeometry(), new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 0.9 }), 256);
@@ -133,6 +133,7 @@ export class Bubble {
   setRamps(r) {
     if (r.key === this.rampKey) return;
     this.rampKey = r.key;
+    this.lifts = r.done ? null : r.lifts;
     if (this.rampMesh) { this.scene.remove(this.rampMesh); this.rampMesh.geometry.dispose(); this.rampMesh = null; }
     if (r.done) return;
     const pos = [];
@@ -225,7 +226,9 @@ export class Bubble {
         quad(f[0], f[1], f[2], f[3], [0, -1, 0]);
         for (let k = 0; k < 4; k++) {
           const a = c[k], b = c[(k + 1) % 4], out = [(a[0] + b[0]) / 2 - mx, 0, (a[2] + b[2]) / 2 - mz];
-          const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[2] - a[2]) / 2));
+          // (in 2 m pieces; a short side, of a step of the lifting stair, finer: it comes down
+          // to the face and to the step below)
+          const len = Math.hypot(b[0] - a[0], b[2] - a[2]), n = Math.max(1, Math.ceil(len / (len < 2 ? 0.1 : 2)));
           let q0 = a, d0 = [a[0], floorAt(a), a[2]];
           for (let j = 1; j <= n; j++) {
             const q1 = [a[0] + (b[0] - a[0]) * (j / n), a[1] + (b[1] - a[1]) * (j / n), a[2] + (b[2] - a[2]) * (j / n)], d1 = [q1[0], floorAt(q1), q1[2]];
@@ -301,7 +304,9 @@ export class Bubble {
     }
     // the crews setting stones on the course: near, articulated (with the gangs, in the budget);
     // farther, simple figures
-    const SM = this.setMen, SS = this.setSt, nset = gangs ? settersAt(this.stonesV, t, SM, SS, surf, MAX_SET) : 0, setNear = [];
+    // (and the crews on the lifting stairs above the zigzags' top, liftCrews)
+    const SM = this.setMen, SS = this.setSt, setNear = [];
+    const nset = gangs ? liftCrews(this.lifts, SM, SS, settersAt(this.stonesV, t, SM, SS, surf, MAX_SET), MAX_SET + MAX_LIFT) : 0;
     for (let c = 0; c < nset; c++) {
       const d = Math.hypot(SS[4 * c] - cx, SS[4 * c + 1] - cy, SS[4 * c + 2] - cz);
       if (d < NEAR) { setNear.push([d, c]); continue; }

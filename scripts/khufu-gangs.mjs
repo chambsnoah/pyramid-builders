@@ -179,8 +179,12 @@ const roofBeams = { n: 0, bad: 0, worst: 0 }; // filled by sections 3 and 4
       const mid = (G.t[tb + T.UNLOAD] + G.t[tb + T.DONE]) / 2;
       const climb = G.t[tb + T.CLIMB], cap = (trip.caps || []).find((cp) => cp.s === trip.caps[0]?.s && cp.t1 === climb);
       const targets = [[climb, rt.foot, 'foot', cap ? capBack(cap, climb) : 0]];
+      // (above the zigzag's top the gang stops at its berth on the top platform, and the stone
+      // goes on up the lifting stair: the end of its way out)
+      const way = trip.lift && trip.paths[1], platform = way && [way[way.length - 3], way[way.length - 1]];
       // (a berth by the edge of the course is moved over, so that both gangs stand on it)
-      if (!heavy) targets.push([mid, plan.sectors[G.sector[g]].landing, 'landing', Math.max(2.4, Math.abs(trip.berth?.[0] ?? 0))]);
+      if (platform) targets.push([mid, platform, heavy ? 'top platform (capstone)' : 'top platform', 0]);
+      else if (!heavy) targets.push([mid, plan.sectors[G.sector[g]].landing, 'landing', Math.max(2.4, Math.abs(trip.berth?.[0] ?? 0))]);
       else {
         // by the stone's place, or for a roof beam clear of its opening (it.stand); and the beam
         // lies on its walls, at its place and heading, as the setting ends
@@ -481,13 +485,14 @@ if (run.sim.ctx.theory.id === 'straight-zigzag') {
   // (a gang stepping in off the zigzag beside a switchback crosses the foot of the next flight:
   // a few, see the known limitations)
   check(people > 1000 && inFill <= 5, `nobody on a zigzag is inside a flight or a switchback landing below the top (${inFill} of ${people}, at most 5)`);
-  // near the apex the flights keep a climb a gang can walk under, instead of shrinking with the
-  // face into dozens of 2 m flights 0.3 m apart, their landings stacked like a stair
+  // nothing of the zigzag stands on nothing: no flight reaches out over the ledge below (on
+  // main, high up, flights kept against the face and then crossed over the ledge below on
+  // nothing, to dozens of 2 m flights 0.3 m apart near the apex, their landings stacked like a
+  // stair). It stops at its top platform instead, the stones going on up the lifting stair.
   const Z = rampScene(run.sim).zig;
   if (Z) {
-    const ys = Z.landings.map((l) => l[2]), gaps = ys.slice(1).map((y, i) => y - ys[i]), least = Math.min(...gaps);
-    const high = ys.filter((y) => y > 130).length;
-    check(least >= 3.5 && high <= 6 && inTop <= 40, `the zigzag's switchbacks are at least 3.5 m apart up to the apex (closest ${least.toFixed(2)} m; ${high} above 130 m, at most 6), and at most 40 people walk inside it above ${topY.toFixed(0)} m (${inTop})`);
+    const bridged = Z.flights.filter((f) => f[2] !== f[5] && !(f[1] === 0 && f[4] > 0)).length;
+    check(bridged === 0 && Z.top && Z.top.y < 120 && inTop === 0, `the zigzag stops at a top platform (at ${Z.top ? Z.top.y.toFixed(1) : '-'} m) before any flight would stand over the ledge below on nothing (${bridged} would), and nobody walks inside it above ${topY.toFixed(0)} m (${inTop})`);
   }
 }
 

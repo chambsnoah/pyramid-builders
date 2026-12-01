@@ -120,7 +120,12 @@ test("Khufu's tour can be sent back and forward through its parts", async ({ pag
   await steps.nth(n + 1 + 2).click();
   let r = await info();
   expect(r).toMatchObject({ chapter: n + 3, phase: 'walk', leg: 2, walk: true, title: 'The Grand Gallery', t: r.finishT });
+  // out of the walk to the finished monument: X-ray off once there (leaving the walk turns it on)
+  await steps.nth(n).click();
+  await page.waitForFunction(() => __khufu.tour.info.phase === 'hold', null, { timeout: 30_000 });
+  await expect(page.locator('#xray')).not.toHaveClass(/\bon\b/);
   // back out to the capstone stop: out of the walk, the camera outside
+  await steps.nth(n + 1 + 2).click();
   await steps.nth(n - 1).click();
   r = await info();
   expect(r).toMatchObject({ chapter: n - 1, phase: 'travel', walk: false });
@@ -132,6 +137,12 @@ test("Khufu's tour can be sent back and forward through its parts", async ({ pag
   expect(['rise', 'circle']).toContain(r.phase);
   expect(r.t).toBe(r.finishT);
   await expect(page.locator('#tourNext')).toBeDisabled();
+  // → past the last part does nothing (the circle is not begun again)
+  const ring0 = await page.evaluate(() => __khufu.tour.ring0);
+  await page.keyboard.press('ArrowRight');
+  r = await info();
+  expect(r.chapter).toBe(n + 1 + 7);
+  expect(await page.evaluate(() => __khufu.tour.ring0)).toBe(ring0);
   // the tour still ends as before, and a new one starts at its first part
   await page.keyboard.press('Escape');
   await expect(page.locator('#tourSteps button')).toHaveCount(0);

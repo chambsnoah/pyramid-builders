@@ -550,7 +550,14 @@ function tourBar() {
   [...box.children].forEach((b, i) => { b.classList.toggle('done', i < ch); b.classList.toggle('on', i === ch); b.setAttribute('aria-current', i === ch ? 'step' : 'false'); });
   $('tourPrev').disabled = ch <= 0; $('tourNext').disabled = ch >= box.children.length - 1;
 }
-function tourStep(d) { if (tour.active) { tour.goTo(tour.chapter + d); tourBar(); } }
+// (◀ ▶ and ← → only within the parts: past the first or last they do nothing; a segment
+// clicked goes to its part even if it is the one playing, to play it again)
+function tourStep(d) {
+  if (!tour.active) return;
+  const i = tour.chapter + d;
+  if (i < 0 || i >= tour.chapters().length) return;
+  tour.goTo(i); tourBar();
+}
 $('tourPrev').onclick = () => tourStep(-1);
 $('tourNext').onclick = () => tourStep(1);
 $('tourEnd').onclick = () => endTour();

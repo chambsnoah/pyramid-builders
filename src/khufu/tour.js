@@ -272,7 +272,11 @@ export class KhufuTour {
       return out;
     }
     const { bubble } = this.app;
-    if (this.gang >= 0 && bubble.sledAt(this.gang, out.target)) this.lastSled = out.target.clone();
+    // (the capstone stop: the capstone itself, which is levered up the lifting stair from the
+    // zigzag's top while its gang waits on the platform)
+    const cap = s.kind === 'capstone' && this.gang >= 0 && bubble.trips[this.gang]?.capPlace && bubble.bufs[this.gang];
+    if (cap) { out.target.set(cap[5], cap[6], cap[7]); this.lastSled = out.target.clone(); }
+    else if (this.gang >= 0 && bubble.sledAt(this.gang, out.target)) this.lastSled = out.target.clone();
     else out.target.copy(this.lastSled || this.wide.target);
     out.target.y += 1;
     // outward from the pyramid's axis, turned a little to see the gang from the side
@@ -304,7 +308,8 @@ export class KhufuTour {
       this.place(this.pos, new THREE.Vector3().lerpVectors(A.target, W.target, e));
       timeline.seek(lerp(this.t0, s.t, e));
       if (this.u >= 1) {
-        if (s.kind === 'end') { this.phase = 'hold'; this.held = 0; timeline.seek(s.t); return this.target; }
+        // (X-ray off for the finished monument: leaving the walk inside, sent here from it, turns it on)
+        if (s.kind === 'end') { this.app.setXray(s.xray); this.phase = 'hold'; this.held = 0; timeline.seek(s.t); return this.target; }
         this.app.setXray(s.xray);
         if (this.idx === 0) this.caption(s.title(s.t), s.sub(s.t));
         this.phase = 'wait'; this.waited = 0;
