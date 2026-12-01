@@ -446,18 +446,23 @@ export class KhufuTour {
   // out of the walk (it leaves the camera outside, above where the walker was), X-ray off,
   // up to the ring, then once round the finished pyramid
   toFinale() {
-    this.app.leaveWalk();
+    this.outside();
     this.app.setXray(false);
     this.xrayBefore = false; // the tour ends with X-ray off, whatever it was before
-    // leaving a walk puts the camera above and behind the walker, which from the rooms
-    // underground or deep inside is in the masonry: start outside, on the same side
-    const c = this.app.camera.position, a = Math.atan2(c.z, c.x);
-    this.place(this.pos.set(Math.cos(a) * (HALF + 90), 30, Math.sin(a) * (HALF + 90)), new THREE.Vector3(0, 40, 0));
     this.grab();
     this.ring0 = Math.atan2(this.from.pos.z, this.from.pos.x);
     this.phase = 'rise'; this.u = 0;
     const S = this.S;
     this.caption("Khufu's pyramid", `Finished after ${(S.endT / YEAR).toFixed(1)} years: ${fmt(S.blocks)} blocks, ${HEIGHT} m high on a ${(2 * HALF).toFixed(1)} m base, the tallest building on Earth for about 3,800 years. Scrub the timeline, see through it in X-ray, or walk inside.`);
+  }
+  // out of the walk inside, if in it: leaving a walk puts the camera above and behind the
+  // walker, which from the rooms underground or deep inside is in the masonry, so the camera
+  // is put outside, on the same side
+  outside() {
+    if (!this.app.walker.driven && this.phase !== 'walk') return;
+    this.app.leaveWalk();
+    const c = this.app.camera.position, a = Math.atan2(c.z, c.x);
+    this.place(this.pos.set(Math.cos(a) * (HALF + 90), 30, Math.sin(a) * (HALF + 90)), new THREE.Vector3(0, 40, 0));
   }
   ringAt(a, out = new THREE.Vector3()) { return out.set(Math.cos(a) * RING.r, RING.y, Math.sin(a) * RING.r); }
   updateFinale(dt) {
@@ -477,10 +482,68 @@ export class KhufuTour {
     return this.target;
   }
 
+  // ---- chapters: the tour's own timeline ---------------------------------------------
+  // The parts the tour can be sent back or forward to: each stop, the finished monument, each
+  // leg of the walk inside, and the closing circle. [{ title }]
+  chapters() {
+    if (!this.active) return [];
+    this.legs ??= walkLegs();
+    return [
+      ...this.stops.map((s, i) => ({ title: i === 0 ? "Khufu's pyramid · Giza" : s.title(s.t) })),
+      { title: 'Finished' },
+      ...this.legs.map((g) => ({ title: g.title })),
+      { title: 'Once round the finished pyramid' },
+    ];
+  }
+  // the chapter being played (an index into chapters())
+  get chapter() {
+    const n = this.stops.length;
+    if (this.phase === 'door') return n + 1;
+    if (this.phase === 'walk') return n + 1 + this.leg;
+    if (this.phase === 'rise' || this.phase === 'circle') return n + 1 + this.legs.length;
+    return Math.min(this.idx, n);
+  }
+  // go to chapter i: a stop or the finished monument as from the stop before it (the camera
+  // swings round to it while the timeline runs there, back or forward); a leg of the walk
+  // straight into it, inside the finished monument; or the closing circle
+  goTo(i) {
+    if (!this.active) return;
+    const n = this.stops.length, legs = (this.legs ??= walkLegs());
+    i = Math.max(0, Math.min(n + 1 + legs.length, i));
+    this.gen++; // (a stop still waiting for the worker is dropped)
+    const { timeline } = this.app;
+    timeline.setPlaying(false);
+    if (i <= n) {
+      this.outside();
+      this.idx = i - 1;
+      this.next();
+      return;
+    }
+    if (i > n + legs.length) { timeline.seek(this.S.finishT ?? this.S.endT); this.toFinale(); return; }
+    const j = i - n - 1;
+    if (this.phase !== 'walk') {
+      // into the finished monument, at the start of leg j
+      timeline.seek(this.S.finishT ?? this.S.endT);
+      this.app.setXray(false);
+      const g = legs[j], p = g.at ?? g.path.pts[0], q = g.path?.pts[1];
+      this.yaw = g.cut ? g.yaw0 : q ? Math.atan2(-(q.x - p.x), -(q.z - p.z)) : Math.PI;
+      this.pitch = 0;
+      this.app.enterWalk(p, this.yaw);
+      this.app.walker.drive(p, this.yaw, this.pitch);
+      this.phase = 'walk';
+    } else if (legs[j].path) {
+      // (back or on along the way: the head turned to the way the leg starts)
+      const P = legs[j].path.pts;
+      this.yaw = Math.atan2(-(P[1].x - P[0].x), -(P[1].z - P[0].z));
+    }
+    this.leg = j - 1;
+    this.nextLeg();
+  }
+
   // where the tour is, for measurements
   get info() {
     if (!this.active) return { active: false };
     const s = this.stop1;
-    return { active: true, stop: this.idx, of: this.stops.length, milestone: s.milestone || 'finished', phase: this.phase, gang: this.gang, leg: this.phase === 'walk' ? this.leg : undefined, t: this.app.timeline.t };
+    return { active: true, stop: this.idx, of: this.stops.length, chapter: this.chapter, milestone: s.milestone || 'finished', phase: this.phase, gang: this.gang, leg: this.phase === 'walk' ? this.leg : undefined, t: this.app.timeline.t };
   }
 }

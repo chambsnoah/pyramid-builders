@@ -96,3 +96,46 @@ test("Khufu's tour stops on Esc and on End tour", async ({ page }) => {
   await expect(page.locator('#tour')).toHaveText('Tour');
   expect(await page.evaluate(() => __khufu.orbit.enabled)).toBe(true);
 });
+
+// The tour's own timeline, in its caption: a segment for each part (each stop, the finished
+// monument, each leg of the walk inside, the closing circle), click one to go there, and ◀ ▶
+// or ← → to step back or forward.
+test("Khufu's tour can be sent back and forward through its parts", async ({ page }) => {
+  await openKhufu(page);
+  await page.keyboard.press('t');
+  const steps = page.locator('#tourSteps button');
+  const n = await page.evaluate(() => __khufu.tour.stops.length);
+  await expect(steps).toHaveCount(n + 1 + 7 + 1);
+  await expect(page.locator('#tourPrev')).toBeDisabled();
+  const info = () => page.evaluate(() => ({ ...__khufu.tour.info, walk: __khufu.walker.enabled, title: document.getElementById('tourTitle').textContent, finishT: __khufu.summary.finishT }));
+  // a stop further on, then the one before it with ←, and on again with ▶
+  await steps.nth(2).click();
+  expect((await info()).chapter).toBe(2);
+  await expect(steps.nth(2)).toHaveAttribute('aria-current', 'step');
+  await page.keyboard.press('ArrowLeft');
+  expect((await info()).chapter).toBe(1);
+  await page.click('#tourNext');
+  expect((await info()).chapter).toBe(2);
+  // straight into the Grand Gallery leg of the walk, inside the finished monument
+  await steps.nth(n + 1 + 2).click();
+  let r = await info();
+  expect(r).toMatchObject({ chapter: n + 3, phase: 'walk', leg: 2, walk: true, title: 'The Grand Gallery', t: r.finishT });
+  // back out to the capstone stop: out of the walk, the camera outside
+  await steps.nth(n - 1).click();
+  r = await info();
+  expect(r).toMatchObject({ chapter: n - 1, phase: 'travel', walk: false });
+  expect(await page.evaluate(() => Math.max(Math.abs(__khufu.camera.position.x), Math.abs(__khufu.camera.position.z)))).toBeGreaterThan(115);
+  // the closing circle, from the first stop: the finished monument
+  await steps.first().click();
+  await steps.last().click();
+  r = await info();
+  expect(['rise', 'circle']).toContain(r.phase);
+  expect(r.t).toBe(r.finishT);
+  await expect(page.locator('#tourNext')).toBeDisabled();
+  // the tour still ends as before, and a new one starts at its first part
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#tourSteps button')).toHaveCount(0);
+  await page.keyboard.press('t');
+  await expect(steps).toHaveCount(n + 9);
+  expect((await info()).chapter).toBe(0);
+});

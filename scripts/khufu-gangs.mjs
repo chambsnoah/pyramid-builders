@@ -481,6 +481,14 @@ if (run.sim.ctx.theory.id === 'straight-zigzag') {
   // (a gang stepping in off the zigzag beside a switchback crosses the foot of the next flight:
   // a few, see the known limitations)
   check(people > 1000 && inFill <= 5, `nobody on a zigzag is inside a flight or a switchback landing below the top (${inFill} of ${people}, at most 5)`);
+  // near the apex the flights keep a climb a gang can walk under, instead of shrinking with the
+  // face into dozens of 2 m flights 0.3 m apart, their landings stacked like a stair
+  const Z = rampScene(run.sim).zig;
+  if (Z) {
+    const ys = Z.landings.map((l) => l[2]), gaps = ys.slice(1).map((y, i) => y - ys[i]), least = Math.min(...gaps);
+    const high = ys.filter((y) => y > 130).length;
+    check(least >= 3.5 && high <= 6 && inTop <= 40, `the zigzag's switchbacks are at least 3.5 m apart up to the apex (closest ${least.toFixed(2)} m; ${high} above 130 m, at most 6), and at most 40 people walk inside it above ${topY.toFixed(0)} m (${inTop})`);
+  }
 }
 
 // ---- 6. stones never jump -------------------------------------------------------------

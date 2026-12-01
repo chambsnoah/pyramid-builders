@@ -60,6 +60,8 @@ const zigCache = new Map();
 // how far a gang on the zigzag reaches either side of the middle of its ledge (its two ranks
 // on their ropes), and how far a switchback's landing keeps from the arris
 const ZIG_GANG = 2, ZIG_EDGE = 0.5, ZIG_ARC = 8;
+// the least a flight climbs: enough to walk under it where it reaches out over the ledge below
+const ZIG_MIN_RISE = 3.6; // (ZIG_HEAD + 1)
 // The zigzag up one face, the same for every face and every course, from the top of the
 // straight ramps to the apex: flights along the face, each climbing at the zigzag's grade, and
 // at each switchback a flat landing two ledges wide where the gang turns about.
@@ -68,7 +70,9 @@ const ZIG_GANG = 2, ZIG_EDGE = 0.5, ZIG_ARC = 8;
 // there the two lie side by side, the higher one against the face. So the flight above never
 // stands over the ledge of the one below where gangs walk (except near the apex: see D). Each
 // switchback's landing stays inside its face (clear of the arris), so the flights shorten as
-// the face narrows, and no ledge reaches round a corner.
+// the face narrows, and no ledge reaches round a corner; but never below ZIG_MIN_RISE of climb
+// each: near the apex the last few flights reach out past the arrises on their fill, instead
+// of dwindling into dozens of 2 m flights stacked like a stair.
 // Coordinates along the face: u from its middle, o how far the ledge's inner side stands out
 // from the face at that height (its middle is then halfWidthAt(y) + zw/2 + o out), and y.
 //   pts: [u, o, y, corner] per point (corner: the middle of a switchback's turn);
@@ -88,7 +92,9 @@ function zigPlan(sw, grade, zw) {
     // enough above it there to walk under (zigFloorAt).
     let D = zw, A = 0, y1 = y, hi = 0;
     for (let it = 0; it < 40; it++) {
-      A = Math.max(1, halfWidthAt(y1) - D / 2 - zw / 2 - ZIG_EDGE);
+      A = Math.max(ZIG_MIN_RISE / grade / 2, halfWidthAt(y1) - D / 2 - zw / 2 - ZIG_EDGE);
+      // (at the least climb, the rest to the apex in whole flights, the last ending there)
+      if (A <= ZIG_MIN_RISE / grade / 2 + 1e-9) A = Math.max(A, (HEIGHT - y) / Math.max(1, Math.floor((HEIGHT - y) / ZIG_MIN_RISE + 1e-9)) / grade - Math.abs(u));
       y1 = y + Math.abs(dir * A - u) * grade;
       hi = (Math.min(Fprev, 1e3) + (y1 - y)) / TAN - c;
       D = Math.max(c, Math.min(zw, hi));
