@@ -57,6 +57,7 @@ async function driveKhufuTour(page, opts = {}) {
 
 for (const ramp of ['', 'spiral']) {
   test(`Khufu's tour${ramp ? ` (${ramp} ramps)` : ''} runs from start to end and hands back the controls`, async ({ page }) => {
+    test.setTimeout(480_000); // (as the small pyramid's: about 3–4 minutes on a CI runner's software WebGL)
     await openKhufu(page, ramp ? `?ramp=${ramp}` : '');
     const r = await driveKhufuTour(page);
     expect(r.active, 'the tour ended').toBe(false);
