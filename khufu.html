@@ -40,6 +40,16 @@
   #tourCaption b { display: block; font-size: 17px; color: var(--gold); margin-bottom: 2px; padding-right: 76px; }
   #tourCaption span { display: block; font-size: 14px; color: var(--ink); }
   #tourCaption button { position: absolute; top: 8px; right: 8px; appearance: none; border: 0; background: rgba(255,255,255,0.1); color: var(--dim); border-radius: 6px; font: 11px system-ui; padding: 3px 8px; cursor: pointer; }
+  /* the tour's own timeline: a segment per part, click to go there; ◀ ▶ (or ← →) step */
+  #tourBar { display: flex; align-items: center; gap: 6px; margin-top: 9px; }
+  #tourCaption #tourBar button { position: static; flex: none; min-width: 26px; padding: 3px 6px; font-size: 11px; color: var(--ink); }
+  #tourCaption #tourBar button:disabled { opacity: 0.35; cursor: default; }
+  #tourSteps { flex: 1; display: flex; gap: 3px; }
+  #tourCaption #tourSteps button { flex: 1; min-width: 0; height: 14px; padding: 0; border-radius: 3px; background: transparent; position: relative; }
+  #tourSteps button::after { content: ''; position: absolute; left: 0; right: 0; top: 5px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.18); }
+  #tourSteps button.done::after { background: rgba(233, 185, 73, 0.55); }
+  #tourSteps button.on::after { background: var(--gold); top: 3px; height: 8px; }
+  #tourSteps button:hover::after { background: rgba(255, 233, 180, 0.85); }
   body.touring #simstats, body.touring #rooms, body.touring #controls > :not(#tour) { display: none !important; }
   body.touring #timeline { pointer-events: none; }
   .label { padding: 2px 7px; border-radius: 6px; background: rgba(20, 14, 8, 0.72); border: 1px solid rgba(233, 185, 73, 0.5); color: #fff4d8; font-size: 11px; white-space: nowrap; pointer-events: none; }
@@ -144,7 +154,8 @@
   <button id="zoomOut" title="Zoom out (−)" aria-label="Zoom out">−</button>
   <button id="tour" title="A guided tour of the build, milestone by milestone (T; Esc ends it)">Tour</button>
 </div>
-<div id="tourCaption" class="glass"><b id="tourTitle"></b><span id="tourSub"></span><button id="tourEnd" title="End the tour (Esc)">End tour</button></div>
+<div id="tourCaption" class="glass"><b id="tourTitle"></b><span id="tourSub"></span><button id="tourEnd" title="End the tour (Esc)">End tour</button>
+  <div id="tourBar"><button id="tourPrev" title="Back to the part before (←)" aria-label="Back">◀</button><div id="tourSteps" role="group" aria-label="Parts of the tour"></div><button id="tourNext" title="On to the next part (→)" aria-label="Next">▶</button></div></div>
 <script type="module" src="/src/khufu/main.js"></script>
 </body>
 </html>

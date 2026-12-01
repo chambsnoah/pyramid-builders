@@ -371,8 +371,12 @@ SPOTS.forEach((s, i) => {
 });
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
-  // during the tour the keys only end it (Esc or T)
-  if (tour.active) { if (e.code === 'Escape' || e.code === 'KeyT') { endTour(); e.preventDefault(); } return; }
+  // during the tour the keys end it (Esc or T) or step through it (← →)
+  if (tour.active) {
+    if (e.code === 'Escape' || e.code === 'KeyT') { endTour(); e.preventDefault(); }
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') { tourStep(e.code === 'ArrowLeft' ? -1 : 1); e.preventDefault(); }
+    return;
+  }
   if (e.code === 'KeyT' && timeline.ready) { startTour(); return; }
   if (!walker.enabled && timeline.ready) {
     if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') { timeline.stepDays((e.code === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 25 : 1)); e.preventDefault(); }
@@ -515,6 +519,7 @@ function startTour(opts) {
   if (follow >= 0) setFollow(false);
   zoomTo = null;
   if (!tour.start(opts)) return;
+  $('tourSteps').replaceChildren(); tourCh = -1;
   orbit.enabled = false;
   document.body.classList.add('touring');
   $('tour').classList.add('on'); $('tour').textContent = 'End tour';
@@ -526,6 +531,35 @@ function endTour() {
   $('tour').classList.remove('on'); $('tour').textContent = 'Tour';
 }
 $('tour').onclick = () => (tour.active ? endTour() : startTour());
+// the tour's own timeline (in its caption): a segment per part, the one playing lit
+let tourCh = -1;
+function tourBar() {
+  const box = $('tourSteps');
+  if (!tour.active) { box.replaceChildren(); tourCh = -1; return; }
+  const ch = tour.chapter;
+  if (!box.children.length) {
+    tour.chapters().forEach((c, i) => {
+      const b = document.createElement('button');
+      b.title = c.title; b.setAttribute('aria-label', c.title);
+      b.onclick = () => { tour.goTo(i); tourBar(); };
+      box.appendChild(b);
+    });
+  }
+  if (ch === tourCh) return;
+  tourCh = ch;
+  [...box.children].forEach((b, i) => { b.classList.toggle('done', i < ch); b.classList.toggle('on', i === ch); b.setAttribute('aria-current', i === ch ? 'step' : 'false'); });
+  $('tourPrev').disabled = ch <= 0; $('tourNext').disabled = ch >= box.children.length - 1;
+}
+// (◀ ▶ and ← → only within the parts: past the first or last they do nothing; a segment
+// clicked goes to its part even if it is the one playing, to play it again)
+function tourStep(d) {
+  if (!tour.active) return;
+  const i = tour.chapter + d;
+  if (i < 0 || i >= tour.chapters().length) return;
+  tour.goTo(i); tourBar();
+}
+$('tourPrev').onclick = () => tourStep(-1);
+$('tourNext').onclick = () => tourStep(1);
 $('tourEnd').onclick = () => endTour();
 $('tour').disabled = true; // until the model has run
 
@@ -658,6 +692,7 @@ function frame() {
   if (window.__khufu.hold) { clock.getDelta(); requestAnimationFrame(frame); return; }
   const dt = Math.min(clock.getDelta(), 0.1);
   if (tour.active) tour.update(dt); else timeline.tick(dt);
+  if (tour.active || tourCh >= 0) tourBar();
   if (timeline.ready) working.frame(timeline.t); // (stones at the landings and on their way)
   // (with the gangs hidden once the build is done, the bubble still draws the stair's crew)
   if (pov) povHandoff();

@@ -60,32 +60,49 @@ const zigCache = new Map();
 // how far a gang on the zigzag reaches either side of the middle of its ledge (its two ranks
 // on their ropes), and how far a switchback's landing keeps from the arris
 const ZIG_GANG = 2, ZIG_EDGE = 0.5, ZIG_ARC = 8;
+// The zigzag's top platform and the lifting stair above it (see zigPlan): along the face from
+// the last switchback, where the sleds stop at its two berths (one behind the other) and where
+// the stair stands, and the platform's length; at most how deep it is out from the face; the
+// stair's width and the depth of each of its treads.
+export const TOP_AT = [6, 20], TOP_STAIR = 34, TOP_LEN = 37, TOP_WMAX = 7;
+export const LIFT_W = 4, LIFT_T = 1.1;
 // The zigzag up one face, the same for every face and every course, from the top of the
-// straight ramps to the apex: flights along the face, each climbing at the zigzag's grade, and
-// at each switchback a flat landing two ledges wide where the gang turns about.
+// straight ramps: flights along the face, each climbing at the zigzag's grade, and at each
+// switchback a flat landing two ledges wide where the gang turns about.
 // Each flight hugs the face where it leaves a switchback (its inner side on the face) and
 // moves out by D as it climbs, to come in beside the next flight at the switchback above:
 // there the two lie side by side, the higher one against the face. So the flight above never
-// stands over the ledge of the one below where gangs walk (except near the apex: see D). Each
-// switchback's landing stays inside its face (clear of the arris), so the flights shorten as
-// the face narrows, and no ledge reaches round a corner.
+// stands over the ledge of the one below, and every flight and landing is built down to the
+// face, or to the flight below, all the way. Each switchback's landing stays inside its face
+// (clear of the arris), so the flights shorten as the face narrows.
+// The top. High up the face is too narrow for that: the climb of a flight leaves too little
+// room beside the one below for the next (D below the least a gang needs). A flight there
+// could only stand over the ledge below on nothing, so the zigzag stops at the last switchback
+// before that (about 115 m on the default 1:6) and ends in a flat platform along the face.
+// The sleds of the courses above stop on it and the stones go on up a lifting stair: a strip
+// of rubble steps LIFT_W wide built on the face from the platform, a step to each course,
+// raised with the courses, up which crews lever each stone step by step to its course (as
+// Herodotus has it); the capstone too. (The model's zigzag times are unchanged: the gangs
+// are drawn walking this way in them.)
 // Coordinates along the face: u from its middle, o how far the ledge's inner side stands out
 // from the face at that height (its middle is then halfWidthAt(y) + zw/2 + o out), and y.
 //   pts: [u, o, y, corner] per point (corner: the middle of a switchback's turn);
 //   flights: [u0, o0, y0, u1, o1, y1]; landings: [u, dir, y, D] (the flight below ends at u,
-//   on the outer side; dir: the way it was going)
+//   on the outer side; dir: the way it was going);
+//   top: { y, u0, dir, uP, w, berths, uS }: the platform from u0 to uP at y, w deep (as deep as
+//   it can be without standing over the ledge of the flight that comes up beside it), the
+//   sleds' stops at its berths and the stair's middle at uS (or null if the zigzag reaches the
+//   apex)
 function zigPlan(sw, grade, zw) {
   const key = `${sw}:${grade}:${zw}`;
   if (zigCache.has(key)) return zigCache.get(key);
   const c = zw / 2 + ZIG_GANG; // (a gang on one ledge keeps clear of the other's side)
   const pts = [[0, 0, sw, 0]], flights = [], landings = [];
-  let u = 0, y = sw, dir = 1, Fprev = Infinity;
+  let u = 0, y = sw, dir = 1, Fprev = Infinity, top = null;
   while (y < HEIGHT - 1e-6) {
     // D, how far the flight moves out: at least c, for the flight below at the switchback it
     // leaves from (there the two are level); at most what the climb of the two flights before
-    // it leaves beside the one below at its far end. High up the flights are too short for
-    // both: then the flight stands over the outer side of the ledge below at its far end, high
-    // enough above it there to walk under (zigFloorAt).
+    // it leaves beside the one below at its far end (hi)
     let D = zw, A = 0, y1 = y, hi = 0;
     for (let it = 0; it < 40; it++) {
       A = Math.max(1, halfWidthAt(y1) - D / 2 - zw / 2 - ZIG_EDGE);
@@ -93,21 +110,28 @@ function zigPlan(sw, grade, zw) {
       hi = (Math.min(Fprev, 1e3) + (y1 - y)) / TAN - c;
       D = Math.max(c, Math.min(zw, hi));
     }
-    // how the flight moves out along it: evenly where that keeps it clear of the one below all
-    // the way; otherwise it keeps against the face until it is high enough above the ledge
-    // below to walk under, and moves out over its middle (the same at the far end, mirrored)
-    const pa = hi >= D ? 0 : Math.min(0.45, (ZIG_HEAD + 1) / Math.max(1e-6, 2 * (y1 - y)));
     if (y1 >= HEIGHT - 1e-6) {
       const u1 = u + (dir * (HEIGHT - y)) / grade;
       flights.push([u, 0, y, u1, 0, HEIGHT]); pts.push([u1, 0, HEIGHT, 0]);
       break;
     }
-    const u1 = dir * A, at = (p, o) => [u + (u1 - u) * p, o, y + (y1 - y) * p];
-    if (pa > 0) {
-      const a = at(pa, 0), b = at(1 - pa, D);
-      flights.push([u, 0, y, ...a], [...a, ...b], [...b, u1, D, y1]);
-      pts.push([...a, 0], [...b, 0]);
-    } else flights.push([u, 0, y, u1, D, y1]);
+    // (too little room beside the flight below: the top platform instead, after a switchback)
+    if (hi < D - 1e-9 && landings.length) {
+      const lim = halfWidthAt(y) - ZIG_EDGE - 1, k = Math.min(1, Math.abs(dir * lim - u) / TOP_LEN), at = (a) => u + dir * a * k;
+      // (as deep as it can be over the flight that came up to this switchback, which runs on
+      // under it a little lower, beside the face: clear of its ledge all along)
+      const [ua, , ya, ub, Df, yb] = flights[flights.length - 1];
+      let w = TOP_WMAX;
+      for (let j = 0; j <= 40; j++) {
+        const uu = at((TOP_LEN * j) / 40), fr = (uu - ua) / (ub - ua);
+        if (fr < 0 || fr > 1) continue;
+        w = Math.min(w, halfWidthAt(ya + (yb - ya) * fr) - halfWidthAt(y) + Df * fr - 0.4);
+      }
+      top = { y, u0: u, dir, uP: at(TOP_LEN), w, berths: TOP_AT.map(at), uS: at(TOP_STAIR) };
+      break;
+    }
+    const u1 = dir * A;
+    flights.push([u, 0, y, u1, D, y1]);
     landings.push([u1, dir, y1, D]);
     // the turn: half a circle D across, from the outer side back in against the face
     for (let k = 0; k <= ZIG_ARC; k++) {
@@ -116,7 +140,7 @@ function zigPlan(sw, grade, zw) {
     }
     Fprev = y1 - y; u = u1; y = y1; dir = -dir;
   }
-  const plan = { pts, flights, landings };
+  const plan = { pts, flights, landings, top };
   zigCache.set(key, plan);
   return plan;
 }
@@ -205,6 +229,29 @@ export function zigPieces(R, f, y) {
     // (from where the flights end to past the turn, and across both ledges)
     out.push(quad([u, 0, yy], [u + dir * (D / 2 + zw / 2), 0, yy], D + zw));
   }
+  // the top platform, and the lifting stair's steps up to y
+  const top = R.zig.top;
+  if (top && y >= top.y - 1e-6) {
+    out.push(quad([top.u0, 0, top.y], [top.uP, 0, top.y], top.w));
+    for (const [y1] of liftSteps(top, Math.min(y, B))) out.push(quad([top.uS - LIFT_W / 2, 0, y1], [top.uS + LIFT_W / 2, 0, y1], LIFT_T));
+  }
+  return out;
+}
+// The lifting stair's steps from the top platform (zigPlan) up to height y: a step to each
+// course whose top is above the platform, foot first, each [top, the middle of the part of
+// its tread left clear by the step above, and that part's inner edge] (as far out from the
+// axis). The stair keeps to the face, so that part is only a course's setback deep.
+export function liftSteps(top, y) {
+  const ys = COURSES.filter((C) => C.y1 > top.y + 1e-6 && C.y1 <= y + 1e-6).map((C) => C.y1);
+  return ys.map((y1, i) => {
+    const outer = halfWidthAt(y1) + LIFT_T, inner = i + 1 < ys.length ? halfWidthAt(ys[i + 1]) + LIFT_T : halfWidthAt(y1);
+    return [y1, (outer + inner) / 2, inner];
+  });
+}
+// a point of face f at (u along it, r out from the axis, y): [x, y, z]
+export function facePoint(f, u, r, y, out = [0, 0, 0]) {
+  const [n, t] = FACES[f];
+  out[0] = n[0] * r + t[0] * u; out[1] = y; out[2] = n[1] * r + t[1] * u;
   return out;
 }
 
@@ -219,15 +266,11 @@ export function pieceTopAt(q, x, z) {
 }
 
 // What the side of a zigzag piece at o = [x, y, z] comes down to: the face, or the top of a
-// piece under it (all: every piece, zigPieces); but over a ledge more than ZIG_HEAD + 1 m
-// below, it stops ZIG_HEAD above it (room to walk under, where a short flight high up reaches
-// out over the one below).
-export const ZIG_HEAD = 2.6;
+// piece under it (all: every piece, zigPieces). Nothing is left standing on nothing.
 export function zigFloorAt(all, x, y, z) {
   const face = TAN * (HALF - Math.max(Math.abs(x), Math.abs(z)));
   let f = face;
   for (const q of all) { const top = pieceTopAt(q, x, z); if (top < y - 0.05 && top > f) f = top; }
-  if (f > face && y - f > ZIG_HEAD + 1) f += ZIG_HEAD;
   return Math.min(f, y - 0.05);
 }
 // Height of the straight ramp of face f at (x, z) (−Infinity where there is none): rising
@@ -406,6 +449,8 @@ function wayOut(sim, R, plan, c, route, src, y, end, via = null) {
   // straight from the foot (spiral, internal ramp)
   const ledge = rt.segs.some((s) => s.kind !== 'straight') && (th.ledge || (rt.segs.length > 1 && R.zig));
   let iSwitch, iHead, corners = [];
+  // (above the zigzag's top platform: the gang stops on it, see zigPlan)
+  const lifted = ledge && !th.ledge && R.zig.top && bed > R.zig.top.y + 1e-6;
   if (ledge) {
     const zp = th.ledge ? th.ledge(rt.id, bed) : zigPrefix(R, f, bed);
     B.to(zp.pts[0], zp.pts[2]); // (the zigzag ledge starts where the straight ramp ends)
@@ -417,7 +462,7 @@ function wayOut(sim, R, plan, c, route, src, y, end, via = null) {
     iHead = B.n - 1;
     // off the zigzag, straight in onto the course first (along the ledge, it is already being
     // raised for the next course)
-    if (!th.ledge) {
+    if (!th.ledge && !lifted) {
       const [n, tt] = FACES[f], e = zp.pts.length - 3, u = zp.pts[e] * tt[0] + zp.pts[e + 2] * tt[1], r = halfWidthAt(bed) - 1;
       B.to(n[0] * r + tt[0] * u, n[1] * r + tt[1] * u, bed);
     }
@@ -425,8 +470,11 @@ function wayOut(sim, R, plan, c, route, src, y, end, via = null) {
     B.to(rt.head[0], rt.head[1]);
     iSwitch = iHead = B.n - 1;
   }
-  if (via) B.to(via[0], via[1], bed);
-  B.to(end[0], end[1], bed);
+  if (lifted) B.fixed(end[0], R.zig.top.y, end[1]); // (along the platform)
+  else {
+    if (via) B.to(via[0], via[1], bed);
+    B.to(end[0], end[1], bed);
+  }
   const line = new Line(B.done());
   const S = (i) => line.cum[i];
   return { line, sCross: S(iCross), sRoad: S(iRoad), sFoot: S(iFoot), sSwitch: S(iSwitch), sHead: S(iHead), L: line.L, corners: corners.map(S) };
@@ -565,7 +613,13 @@ function tripOf(sim, R, plans, g, Q) {
   const plan = plans(c);
   const heavy = kind === HEAVY, item = heavy ? plan.heavy[sector] : null;
   // heavy gangs stop on the stone's place, or for a roof beam clear of the opening it spans
-  const end = heavy ? item.stand || [item.x, item.z] : plan.sectors[sector].landing, via = heavy ? item.via || null : null;
+  // above the zigzag's top (zigPlan) the gang stops on its platform and the stone goes on up
+  // the lifting stair (liftPath)
+  const rt0 = plan.layout.routes[route], top = !sim.ctx.theory.ledge && R.zig && rt0.segs.length > 1 ? R.zig.top : null;
+  const lifted = top && COURSES[c].y0 > top.y + 1e-6 ? top : null;
+  const end = lifted ? (([x, , z]) => [x, z])(facePoint(rt0.face, lifted.berths[G.berth[g] ? 1 : 0], halfWidthAt(lifted.y) + lifted.w / 2, lifted.y))
+    : heavy ? item.stand || [item.x, item.z] : plan.sectors[sector].landing;
+  const via = heavy && !lifted ? item.via || null : null;
   const climbKnown = tt(T.FOOT) <= now;
 
   // paths: 0 idle, 1 way out, 2 way back (reverse of 1, or of a way out from the harbour for
@@ -715,7 +769,8 @@ function tripOf(sim, R, plans, g, Q) {
   // (on the course only: a ledge may meet the course at a hairpin just before the landing)
   const berthLen = Math.min(30, Lo - (out.sFoot + 14), Math.max(4, Lo - out.sHead - 2));
   // (not where a theory's ledge ends close to the landing: the way in may double back there)
-  const berth = climbKnown && !heavy && berthLen >= 4 && !(ext && Lo - out.sHead < berthLen + ext) ? [berthOffset(out.line, G.berth[g], kind, crew, loadOf(plan, kind, sector), COURSES[c].y0), berthLen] : null;
+  // (on the zigzag's top platform the berths are one behind the other: see end)
+  const berth = climbKnown && !heavy && !lifted && berthLen >= 4 && !(ext && Lo - out.sHead < berthLen + ext) ? [berthOffset(out.line, G.berth[g], kind, crew, loadOf(plan, kind, sector), COURSES[c].y0), berthLen] : null;
   // how the gang moves along the stretches it shares with others (see passWindows), from its
   // knots: out on the road from the yard's avenue to short of the ramp foot (by road lane),
   // up the straight ramp (by the model's lane), and home from the top of the straight ramp to
@@ -747,6 +802,8 @@ function tripOf(sim, R, plans, g, Q) {
   const load = loadOf(plan, kind, sector);
   // a roof beam's resting place on its two walls: centre and heading (see figures())
   const place = heavy && item.kind === 'roof' ? [item.x, COURSES[c].y0 + load[1] / 2, item.z, item.axis === 'x' ? Math.PI / 2 : 0] : null;
+  // the capstone's place, where it is levered to from the lifting stair
+  const capPlace = heavy && item.kind === 'capstone' && lifted ? [item.x, COURSES[c].y0 + load[1] / 2, item.z] : null;
   // an ordinary stone is levered off onto the sector's stock spot (see stonesAt)
   const drop = heavy ? null : (([x, z]) => [x, COURSES[c].y0 + load[1] / 2, z])(stockSpot(plan, sector));
   // keep-left on a ledge: half its width less the gang's half width (the zigzag and the spiral
@@ -754,10 +811,30 @@ function tripOf(sim, R, plans, g, Q) {
   const th = sim.ctx.theory, lw = th.id === 'internal' ? P.ramp.internal.width : th.id === 'spiral' ? P.ramp.spiral.width : P.ramp.zigzag.width;
   const keep = Math.max(0, Math.min(1.6, lw / 2 - gangHalfWidth(kind, crew, load)));
   // the stretches of the way out and back on the course (see inward())
-  const onCourse = { 1: [out.sHead - 15, Lo + 15], 2: [-15, Lb - back.sHead + 15] };
+  const onCourse = lifted ? null : { 1: [out.sHead - 15, Lo + 15], 2: [-15, Lb - back.sHead + 15] };
+  // the way up the lifting stair (the stone, from the platform to its stock spot, or the
+  // capstone to its place)
+  const lift = lifted ? liftPath(lifted, rt0.face, Math.min(COURSES[c].y0, R.built ?? Infinity), plan.h, load[1], load[2]) : null;
   // where the way out reaches the yard's avenue, and the way home leaves it (see laneAt)
   const aisle = out.sCross > 0 ? { 1: out.sCross, 2: limestoneHeavy ? null : Lb - out.sCross } : null;
-  return { ...base, sig, paths, knots: Float64Array.from(K), load, course: c, narrow, rampLane, caps, berth, place, drop, mv, keep, onCourse, aisle };
+  return { ...base, sig, paths, knots: Float64Array.from(K), load, course: c, narrow, rampLane, caps, berth, place, drop, mv, keep, onCourse, aisle, lift, capPlace };
+}
+
+// The way a stone is levered up the lifting stair of face f from the top platform (top, see
+// zigPlan) to the course whose bed is at y (course height ch, the stone h high and d deep):
+// from the stair's foot on the platform, up a step at a time: raised the step's height clear
+// of the step above, then levered in until it stands on the step against the next riser (its
+// front over the step below, on the levers and packing), and from the top step up onto the
+// stones set on the course. Its middle, as a flat array of xyz; where it then goes on the
+// course is added as it is drawn.
+function liftPath(top, f, y, ch, h, d) {
+  const p = [], at = (r, yy) => p.push(...facePoint(f, top.uS, r, yy + h / 2));
+  const steps = liftSteps(top, y);
+  let r = (steps.length ? halfWidthAt(steps[0][0]) + LIFT_T : halfWidthAt(top.y)) + d / 2 + 0.3;
+  at(r, top.y);
+  for (const [y1, , inner] of steps) { at(r, y1); r = inner + d / 2 + 0.02; at(r, y1); }
+  at(r, y + ch);
+  return Float32Array.from(p);
 }
 
 function reverse(p) {
@@ -936,7 +1013,11 @@ export function rampsForDrawing(sim, R = rampScene(sim)) {
     if (!ledges.length) ledges = null;
   }
   const lw = th.id === 'internal' ? sim.P.ramp.internal.width : th.id === 'spiral' ? sim.P.ramp.spiral.width : R.zw;
-  return { key: R.key, done: R.done, Y: R.Y, hr: R.hr, F: R.F, plat: R.plat, w: R.w, zw: R.zw, sw: R.sw, top: R.top, zig, ledges, lw, inside: !!th.ledgeInside, built: R.built, clear: sim.P.ramp.internal.clearance };
+  // the lifting stairs above the zigzags' top platform (zigPlan), for their crews: per face,
+  // the stair's place along it and its steps (liftSteps)
+  const ztop = zig && R.zig.top;
+  const lifts = ztop ? FACES.map((_, f) => ({ f, u: ztop.uS, steps: liftSteps(ztop, Math.min(upTo(f), R.built ?? Infinity)) })).filter((l) => l.steps.length > 1) : null;
+  return { key: R.key, done: R.done, lifts: lifts && lifts.length ? lifts : null, Y: R.Y, hr: R.hr, F: R.F, plat: R.plat, w: R.w, zw: R.zw, sw: R.sw, top: R.top, zig, ledges, lw, inside: !!th.ledgeInside, built: R.built, clear: sim.P.ramp.internal.clearance };
 }
 
 // ---- placing the figures ------------------------------------------------------------------
@@ -1386,6 +1467,30 @@ export function settersAt(v, t, out, stones, surf, max = Infinity) {
   return n;
 }
 
+// The crews on the lifting stairs (rampsForDrawing().lifts): a crew of four to every third
+// step, two men on each side of the stair on that step and the one below, facing in with
+// their levers, standing ready for the stones the gangs bring up. Into out / stones as
+// settersAt does, from crew n on, up to max; returns the number of crews in all.
+export function liftCrews(lifts, out, stones, n, max) {
+  const P = [0, 0, 0];
+  for (const { f, u, steps } of lifts || []) {
+    const [, t] = FACES[f];
+    for (let j = 1; j < steps.length && n < max; j += 3) {
+      const men = [[j - 1, 1], [j - 1, -1], [j, 1], [j, -1]];
+      for (let k = 0; k < SETTERS; k++) {
+        const [i, side] = men[k], [y1, rm] = steps[i], fo = (n * SETTERS + k) * SETTER;
+        facePoint(f, u + side * (LIFT_W / 2 - 0.45), rm, y1, P);
+        out[fo] = P[0]; out[fo + 1] = P[1]; out[fo + 2] = P[2];
+        out[fo + 3] = Math.atan2(-side * t[0], -side * t[1]); out[fo + 4] = POSE.LEVER; out[fo + 5] = 0; out[fo + 6] = 0;
+      }
+      facePoint(f, u, steps[j][1], steps[j][0], P);
+      stones[4 * n] = P[0]; stones[4 * n + 1] = P[1]; stones[4 * n + 2] = P[2]; stones[4 * n + 3] = 0.6;
+      n++;
+    }
+  }
+  return n;
+}
+
 // ---- the course being laid, as people walk on it ---------------------------------------
 // The paths run on the bed of the course (or, for the next course, on top of this one). The
 // stones already set (or being levered in) stand a course high on that bed: people and sleds
@@ -1577,6 +1682,26 @@ export function figures(trip, t, out, o = 0, surf = null) {
     out[o + 7] = z0 + (d[2] - z0) * e;
     const sq = Math.round(A[3] / (Math.PI / 2)) * (Math.PI / 2);
     out[o + 9] = lerpAngle(A[3], sq, e);
+  }
+  // Above the zigzag's top the stone is not let down at the landing but levered up the
+  // lifting stair (trip.lift) over the unloading: off the sled ahead onto the stair's foot, up
+  // it a step at a time, onto the course and over to its stock spot; the capstone over its
+  // setting, to its place on the top.
+  if (L && trip.lift && tok.blend && ((tok.act === ACT.UNLOAD && trip.drop) || (tok.act === ACT.SET && trip.capPlace))) {
+    const lp = trip.lift, n = lp.length / 3, end = trip.capPlace || trip.drop;
+    const dy = trip.capPlace || !(surf && trip.course === surf.ci + 1 && !setAt(surf, end[0], end[2])) ? end[1] : end[1] - surf.h;
+    // (from the deck as the sled stood on arriving; the stair; over the stock spot, then on it)
+    const P = (i, k) => (i === 0 ? [A[0], arrivedY() + L[1] / 2 + deck, A[2]][k] : i <= n ? lp[3 * (i - 1) + k] : i === n + 1 ? (k === 1 ? lp[3 * n - 2] : end[k]) : k === 1 ? dy : end[k]);
+    const m = n + 3;
+    let tot = 0;
+    for (let i = 1; i < m; i++) tot += Math.hypot(P(i, 0) - P(i - 1, 0), P(i, 1) - P(i - 1, 1), P(i, 2) - P(i - 1, 2));
+    let want = smooth(Math.min(1, tok.a / 0.97)) * tot, i = 1;
+    for (; i < m; i++) {
+      const d = Math.hypot(P(i, 0) - P(i - 1, 0), P(i, 1) - P(i - 1, 1), P(i, 2) - P(i - 1, 2));
+      if (want <= d || i === m - 1) { const k = d > 1e-9 ? Math.min(1, want / d) : 1; for (let j = 0; j < 3; j++) out[o + 5 + j] = P(i - 1, j) + (P(i, j) - P(i - 1, j)) * k; break; }
+      want -= d;
+    }
+    out[o + 9] = lerpAngle(A[3], Math.round(A[3] / (Math.PI / 2)) * (Math.PI / 2), smooth(tok.a / 0.2));
   }
   // A roof beam of the special works (King's Chamber, relieving chambers, Queen's Chamber,
   // Grand Gallery) is not lowered where the sled stands: the gang stops clear of the opening
