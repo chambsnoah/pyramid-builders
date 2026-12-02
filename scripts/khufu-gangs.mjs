@@ -494,6 +494,32 @@ if (run.sim.ctx.theory.id === 'straight-zigzag') {
     const bridged = Z.flights.filter((f) => f[2] !== f[5] && !(f[1] === 0 && f[4] > 0)).length;
     check(bridged === 0 && Z.top && Z.top.y < 120 && inTop === 0, `the zigzag stops at a top platform (at ${Z.top ? Z.top.y.toFixed(1) : '-'} m) before any flight would stand over the ledge below on nothing (${bridged} would), and nobody walks inside it above ${topY.toFixed(0)} m (${inTop})`);
   }
+  // The lifting stair keeps to the face up to the capstone's bed (it once stood where the
+  // platform ended, 16.6 m from the middle of the face, and left the face past the arris from 8
+  // m above the platform: 38 of its 56 steps stood out in the air as a tower beside the apex, and
+  // the capstone was levered up it and then slid across through the air to its place). Its
+  // middle is on the face at every step, and all of its width wherever the face is as wide as
+  // the stair (the face narrows to less than the stair's 4 m in the top three steps, under the
+  // capstone). The sleds' two berths are on the platform, one behind the other, short of the
+  // stair; the platform reaches past it.
+  if (Z?.top) {
+    const T = Z.top, bed = COURSES[COURSES.length - 1].y0, st = Gangs.liftSteps(T, bed), W = Gangs.LIFT_W;
+    const offMid = st.filter(([y]) => Math.abs(T.uS) > halfWidthAt(y) + 1e-6).length;
+    const offSide = st.filter(([y]) => halfWidthAt(y) >= W / 2 && Math.abs(T.uS) + W / 2 > halfWidthAt(y) + 1e-6).length;
+    const along = (u) => T.dir * (u - T.u0), [b0, b1] = T.berths.map(along), sNear = along(T.uS) - W / 2;
+    const berthsOk = b0 > 0 && b1 - b0 >= 10 && b1 < sNear - 1 && along(T.uP) >= along(T.uS) + W / 2;
+    check(st.length > 40 && offMid === 0 && offSide === 0 && berthsOk, `the lifting stair (${st.length} steps from ${T.y.toFixed(1)} m to the capstone's bed) keeps to the face: ${offMid} steps with their middle off it, ${offSide} wider than it where it is 4 m wide; the berths at ${b0.toFixed(1)} and ${b1.toFixed(1)} m along the platform, short of the stair (from ${sNear.toFixed(1)} m), the platform to ${along(T.uP).toFixed(1)} m`);
+    // the capstone's way up: every point over the face (no farther from the face's middle line
+    // than the face is wide at that height)
+    let cap = null;
+    for (let k = 1; k <= 12 && !cap; k++) cap = gangTrips(at.seekTo(end - k * 1800)).find((tr) => tr.capPlace && tr.lift) || null;
+    let worstOff = -Infinity;
+    if (cap) for (let i = 0; i < cap.lift.length; i += 3) {
+      const x = cap.lift[i], y = cap.lift[i + 1], z = cap.lift[i + 2];
+      worstOff = Math.max(worstOff, Math.min(Math.abs(x), Math.abs(z)) - halfWidthAt(Math.min(y, bed)));
+    }
+    check(cap && worstOff <= 1e-6, `the capstone is levered up the stair over the face all the way (${cap ? `${cap.lift.length / 3} points, at most ${worstOff.toFixed(2)} m to the side of it` : 'no capstone trip found'})`);
+  }
 }
 
 // ---- 6. stones never jump -------------------------------------------------------------
