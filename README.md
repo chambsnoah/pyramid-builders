@@ -181,3 +181,7 @@ ffmpeg -framerate 15 -i recording/frames/f%05d.jpg -vf "fps=10,scale=480:-1:flag
 ## Deployment
 
 Every push to `main` builds the site with Vite and publishes `dist/` to GitHub Pages (`.github/workflows/pages.yml`).
+
+## License
+
+[MIT](LICENSE)
