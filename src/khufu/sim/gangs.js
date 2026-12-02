@@ -60,11 +60,15 @@ const zigCache = new Map();
 // how far a gang on the zigzag reaches either side of the middle of its ledge (its two ranks
 // on their ropes), and how far a switchback's landing keeps from the arris
 const ZIG_GANG = 2, ZIG_EDGE = 0.5, ZIG_ARC = 8;
-// The zigzag's top platform and the lifting stair above it (see zigPlan): along the face from
-// the last switchback, where the sleds stop at its two berths (one behind the other) and where
-// the stair stands, and the platform's length; at most how deep it is out from the face; the
-// stair's width and the depth of each of its treads.
-export const TOP_AT = [6, 20], TOP_STAIR = 34, TOP_LEN = 37, TOP_WMAX = 7;
+// The zigzag's top platform and the lifting stair above it (see zigPlan). The stair runs up the
+// middle of the face, so that it stays on the face all the way to the apex (the face narrows
+// to a point: a stair anywhere else leaves it past the arris). Along the platform from the last
+// switchback: the sleds' two berths, one behind the other, just short of the stair: the nearer
+// TOP_NEAR short of the stair's side (clear of it with its sled), the other TOP_PITCH behind (a
+// gang at rest, its ranks folded back beside its sled, and a gap) but at least TOP_START past
+// the switchback; the platform goes on TOP_PAST past the stair's far side. At most how deep it
+// is out from the face; the stair's width and the depth of each of its treads.
+export const TOP_NEAR = 1.6, TOP_PITCH = 12, TOP_START = 2, TOP_PAST = 1, TOP_WMAX = 7;
 export const LIFT_W = 4, LIFT_T = 1.1;
 // The zigzag up one face, the same for every face and every course, from the top of the
 // straight ramps: flights along the face, each climbing at the zigzag's grade, and at each
@@ -117,17 +121,20 @@ function zigPlan(sw, grade, zw) {
     }
     // (too little room beside the flight below: the top platform instead, after a switchback)
     if (hi < D - 1e-9 && landings.length) {
-      const lim = halfWidthAt(y) - ZIG_EDGE - 1, k = Math.min(1, Math.abs(dir * lim - u) / TOP_LEN), at = (a) => u + dir * a * k;
+      // (the stair in the middle of the face; the platform from the switchback (u, on the far
+      // side of the middle: the flight below came across it) to just past the stair)
+      const uS = 0, uP = uS + dir * (LIFT_W / 2 + TOP_PAST), len = Math.abs(uP - u);
+      const near = uS - dir * (LIFT_W / 2 + TOP_NEAR), far = near - dir * Math.min(TOP_PITCH, dir * (near - u) - TOP_START);
       // (as deep as it can be over the flight that came up to this switchback, which runs on
       // under it a little lower, beside the face: clear of its ledge all along)
       const [ua, , ya, ub, Df, yb] = flights[flights.length - 1];
       let w = TOP_WMAX;
       for (let j = 0; j <= 40; j++) {
-        const uu = at((TOP_LEN * j) / 40), fr = (uu - ua) / (ub - ua);
+        const uu = u + (dir * len * j) / 40, fr = (uu - ua) / (ub - ua);
         if (fr < 0 || fr > 1) continue;
         w = Math.min(w, halfWidthAt(ya + (yb - ya) * fr) - halfWidthAt(y) + Df * fr - 0.4);
       }
-      top = { y, u0: u, dir, uP: at(TOP_LEN), w, berths: TOP_AT.map(at), uS: at(TOP_STAIR) };
+      top = { y, u0: u, dir, uP, w, berths: [far, near], uS };
       break;
     }
     const u1 = dir * A;

@@ -166,7 +166,7 @@ npm run khufu:works   # room order, tunnelling rate, plugs in place, tunnellers 
 
 ### Tests
 
-Every pull request runs the suite in GitHub Actions (`.github/workflows/test.yml`): one job for the event model, one for the browser.
+Every pull request runs the suite in GitHub Actions (`.github/workflows/test.yml`): one job for the event model, one for `khufu:gangs` alone (its stone play takes 11–17 min on a runner), and one for the browser.
 
 Two AI reviewers, Kilo Code Review and CodeRabbit, look at every pull request. Both report success whatever they find, and CodeRabbit does so even when it was rate limited and did not review. So merging into main, auto-merge included, also waits for:
 
@@ -176,7 +176,7 @@ Two AI reviewers, Kilo Code Review and CodeRabbit, look at every pull request. B
 ```bash
 npm test             # all of it: unit tests, model checks, then the browser tests
 npm run test:unit    # unit tests of the event model (node --test, ~1 s)
-npm run test:model   # khufu:check, seek, gangs, works and theories (~1 min)
+npm run test:model   # khufu:check, seek, gangs, works and theories (12–20 min, nearly all of it khufu:gangs's stone play)
 npm run test:e2e     # builds, then Playwright in headless Chromium (~6 min)
 npx playwright test rendering --update-snapshots   # refresh the reference pictures
 ```
