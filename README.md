@@ -51,7 +51,7 @@ Workers find paths on a navigation grid with A*, step aside for each other and q
 - **Guided tour.** About two and a half minutes, milestone by milestone: the first course, the Queen's Chamber roofed, the ramps changing, the King's Chamber roofed and the capstone set. At each stop the camera closes in on a working gang and plays about ten seconds at 1×. The tour ends with a walk from the entrance up the Grand Gallery to the King's Chamber and a circle round the finished pyramid. Its own timeline lets you jump between stops.
 - **Walking inside.** You crouch automatically in the low passages. Where one passage leaves through the roof of another, a "Space · climb up" prompt appears. Ledges you walk into are climbed after a moment.
 
-P, Space, ← / →, G and E work only outside walk mode. While walking, Space climbs.
+Outside the tour, P, Space, ← / →, G and E work only when you are not walking, and Space climbs while you walk. During the tour, ← / → step between its parts, its walk included.
 
 | Control | What it does |
 | --- | --- |
