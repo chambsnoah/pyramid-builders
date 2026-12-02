@@ -12,7 +12,7 @@ npm test             # all of it: unit tests, model checks, then the browser tes
 npm run test:unit    # unit tests of the event model (node --test, ~1 s)
 npm run test:model   # khufu:check, seek, gangs, works and theories (12–20 min, nearly all of it khufu:gangs's stone play)
 npm run test:e2e     # builds, then Playwright in headless Chromium (~6 min)
-npx playwright test rendering --update-snapshots   # refresh the reference pictures
+npm run build && npx playwright test rendering --update-snapshots   # refresh the reference pictures from a fresh build
 ```
 
 The first browser run needs `npx playwright install chromium`. Playwright serves the build with `vite preview` on port 5182, and WebGL runs on SwiftShader (software), so the pictures are the same on a laptop and on the CI runner up to rounding. A view fails when more than 0.1 % of its pixels differ by a colour distance over 0.02 (`playwright.config.mjs`). The quarry view, whose 1,180 workers move a little between runs, allows 0.2 % over 0.25 (`view-helpers.mjs`). With the casing tinted, five views fail. Keep `@playwright/test` at 1.52.0 for these pictures: another Chromium means new references.
