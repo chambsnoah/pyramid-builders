@@ -176,7 +176,7 @@ Two AI reviewers, Kilo Code Review and CodeRabbit, look at every pull request. B
 ```bash
 npm test             # all of it: unit tests, model checks, then the browser tests
 npm run test:unit    # unit tests of the event model (node --test, ~1 s)
-npm run test:model   # khufu:check, seek, gangs, works and theories (~1 min)
+npm run test:model   # khufu:check, seek, gangs, works and theories (12–20 min, nearly all of it khufu:gangs's stone play)
 npm run test:e2e     # builds, then Playwright in headless Chromium (~6 min)
 npx playwright test rendering --update-snapshots   # refresh the reference pictures
 ```
