@@ -1,5 +1,8 @@
 # The test suite (Phase 8): runs on every pull request and on pushes to main.
-#   model:   unit tests of the event model, then the khufu:* check scripts
+#   model:   unit tests of the event model, then the khufu:* check scripts but khufu:gangs
+#   gangs:   khufu:gangs on its own, alongside the others: its section 6 plays stones second by
+#            second and takes 11 to over 16 min depending on the runner, which ran the model
+#            job past its 20 min when the two were one
 #   browser: Playwright in headless Chromium (software WebGL) against the production build
 name: Tests
 
@@ -31,9 +34,21 @@ jobs:
       - run: npm run test:unit
       - run: npm run khufu:check
       - run: npm run khufu:seek
-      - run: npm run khufu:gangs
       - run: npm run khufu:works
       - run: npm run khufu:theories
+
+  gangs:
+    name: Event model (gangs and stones, khufu:gangs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run khufu:gangs
 
   browser:
     name: Browser (pages, timeline, tours, walking, rendering, bubble)
